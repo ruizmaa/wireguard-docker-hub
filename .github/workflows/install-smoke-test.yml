@@ -822,7 +822,7 @@ jobs:
             echo "expected the shared force-flag parser's error message, got something else instead"
             exit 1
           fi
-          if [ -f glances/glances.pwd ]; then
+          if [ -f glances/glances.env ]; then
             echo "rejecting an unknown flag must not generate a password file"
             exit 1
           fi
@@ -871,12 +871,67 @@ jobs:
             echo "expected the username-validation error message, got something else instead"
             exit 1
           fi
-          if [ -f glances/escaped.pwd ] || [ -f ../escaped.pwd ]; then
-            echo "rejecting an invalid GLANCES_USERNAME must not write a password file anywhere"
+          if [ -f glances/glances.env ]; then
+            echo "rejecting an invalid GLANCES_USERNAME must not write the password file"
             exit 1
           fi
 
           sed -i '/^GLANCES_USERNAME=/d' .env
+
+      # Without glances.env Glances has no password, so it must stay unreachable and unhealthy
+      - name: Verify Glances without glances.env is unreachable and unhealthy
+        working-directory: services
+        run: |
+          if [ -e glances/glances.env ]; then
+            echo "glances/glances.env already exists, this check needs it missing"
+            exit 1
+          fi
+
+          pulled=false
+          for attempt in 1 2 3 4 5; do
+            if sudo docker compose pull glances; then
+              pulled=true
+              break
+            fi
+            echo "pull failed (attempt $attempt/5, likely Docker Hub rate-limiting), retrying in 15s..."
+            sleep 15
+          done
+          if [ "$pulled" != "true" ]; then
+            echo "gave up after 5 pull attempts"
+            exit 1
+          fi
+          sudo docker compose up -d glances
+
+          # Up inside its container first, so "unreachable" below can't just mean "not started yet"
+          status=""
+          for i in $(seq 1 30); do
+            status=$(sudo docker compose exec -T glances curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:61208/status) || true
+            [ "$status" = "200" ] && break
+            echo "not ready yet (attempt $i/30), retrying in 2s..."
+            sleep 2
+          done
+          if [ "$status" != "200" ]; then
+            echo "Glances never answered inside its container (last status: '$status')"
+            sudo docker compose logs glances
+            exit 1
+          fi
+
+          # 000 = nothing answers on the published port: bound to loopback inside the container
+          status=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:61208/api/5/cpu) || true
+          if [ "$status" != "000" ]; then
+            echo "expected Glances to be unreachable from the host without glances.env, got $status"
+            exit 1
+          fi
+
+          # The exact command docker-compose.yml's healthcheck runs
+          healthcheck=$(sudo docker inspect -f '{{json .Config.Healthcheck.Test}}' glances | jq -r '.[1]')
+          if sudo docker compose exec -T glances sh -c "$healthcheck"; then
+            echo "expected the healthcheck to fail while Glances has no password"
+            exit 1
+          fi
+          echo "Glances without glances.env: unreachable from the host, healthcheck failing"
+
+          sudo docker compose rm -sf glances
 
       - name: Generate Glances config for the smoke test
         working-directory: services
@@ -937,30 +992,30 @@ jobs:
           echo "expected the allowlisted host to get the real service-card data (200), got $status"
           exit 1
 
-      # /api/4/status is intentionally unauthenticated (docker-compose.yml's own healthcheck uses it),
-      # so it never exercises the password hash generate-glances-config.sh wrote. This does.
+      # The healthcheck's 401 only proves some password is set. This checks it's the one
+      # from .env, with the right username.
       - name: Verify Glances' Basic Auth actually accepts the generated password
         run: |
           for i in $(seq 1 12); do
-            status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:61208/api/4/cpu) || true
+            status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:61208/api/5/cpu) || true
             [ "$status" != "000" ] && break
             echo "not ready yet (attempt $i/12), retrying in 5s..."
             sleep 5
           done
 
-          status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:61208/api/4/cpu) || true
+          status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:61208/api/5/cpu) || true
           if [ "$status" != "401" ]; then
             echo "expected 401 with no credentials, got $status"
             exit 1
           fi
 
-          status=$(curl -s -o /dev/null -w '%{http_code}' -u glances:wrong-password http://127.0.0.1:61208/api/4/cpu) || true
+          status=$(curl -s -o /dev/null -w '%{http_code}' -u glances:wrong-password http://127.0.0.1:61208/api/5/cpu) || true
           if [ "$status" != "401" ]; then
             echo "expected 401 with a wrong password, got $status"
             exit 1
           fi
 
-          status=$(curl -s -o /dev/null -w '%{http_code}' -u glances:CI-TESTING-ONLY-NOT-A-REAL-PASSWORD http://127.0.0.1:61208/api/4/cpu) || true
+          status=$(curl -s -o /dev/null -w '%{http_code}' -u glances:CI-TESTING-ONLY-NOT-A-REAL-PASSWORD http://127.0.0.1:61208/api/5/cpu) || true
           if [ "$status" != "200" ]; then
             echo "expected 200 with the real password from .env, got $status"
             exit 1
@@ -1411,7 +1466,7 @@ jobs:
           declare -A HEALTH_PATH=(
               [jellyfin]="/health"
               [syncthing]="/rest/noauth/health"
-              [glances]="/api/4/status"  # everything else needs Basic Auth, this doesn't
+              [glances]="/status"  # everything else needs Basic Auth, this doesn't
           )
           # truenas/pve1/pve2/pbs proxy to external LAN devices; no live backend to check in CI
           mapfile -t hosts < <(../.github/scripts/nginx-proxied-hosts.sh nginx/templates/conf.d truenas pve1 pve2 pbs)

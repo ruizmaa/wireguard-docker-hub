@@ -346,16 +346,22 @@ services:
     container_name: glances
     image: nicolargo/glances:5.0.0.1
     restart: unless-stopped
+    # No pid: host, no docker.sock: CPU/RAM/disk/network already work without them (see SERVICES.md)
     ports:
       - "${GLANCES_WEB_PORT:-61208}:61208"
+    # Listens only inside the container unless glances.env sets 0.0.0.0. -B is needed
+    # because the image's own glances.conf already says 0.0.0.0, and -B overrides it
+    command: ["sh", "-c", 'exec python3 -m glances -w -B "$${GLANCES_OUTPUTS__BIND_ADDRESS:-127.0.0.1}"']
     environment:
-      - GLANCES_OPT=-w --password -u ${GLANCES_USERNAME:-glances}
+      - GLANCES_OUTPUTS__USERNAME=${GLANCES_USERNAME:-glances}
       - TZ=${TZ:-Etc/UTC}  # <your_time_zone>
-    volumes:
-      # No pid: host, no docker.sock: CPU/RAM/disk/network already work without them (see SERVICES.md)
-      - ./glances:/root/.config/glances:ro
+    env_file:
+      # Password hash + 0.0.0.0 bind, from generate-glances-config.sh. Missing: stays on 127.0.0.1, never open
+      - path: ./glances/glances.env
+        required: false
     healthcheck:
-      test: curl -fsS -m 2 -o /dev/null 127.0.0.1:61208/api/4/status || exit 1
+      # 401 on purpose: means glances.env's password is loaded (without it the API answers 200)
+      test: '[ "$$(curl -s -m 2 -o /dev/null -w "%{http_code}" 127.0.0.1:61208/api/5/cpu)" = 401 ] || exit 1'
       interval: 1m
       timeout: 10s
       retries: 3
