@@ -42,7 +42,7 @@ Copy `.env.example` (repo root) to `.env` in this directory and set `PUID`/`PGID
 
 The host ports (`NGINX_HTTP_PORT`, `NGINX_HTTPS_PORT`, `ADGUARD_WEB_PORT`, `ADGUARD_DNS_PORT`, `ADGUARD_SETUP_PORT`, `HOMEPAGE_WEB_PORT`, `JELLYFIN_WEB_PORT`, `JELLYFIN_DISCOVERY_PORT`, `SYNCTHING_WEB_PORT`, `SYNCTHING_SYNC_PORT`, `SYNCTHING_DISCOVERY_PORT`, `DOCKGE_WEB_PORT`, `GLANCES_WEB_PORT`, `QBITTORRENT_WEB_PORT`, `QBITTORRENT_TORRENT_PORT`, `PROWLARR_WEB_PORT`, `JACKETT_WEB_PORT`, `LIDARR_WEB_PORT`, `RADARR_WEB_PORT`, `SONARR_WEB_PORT`) are optional. Leave them out to use the defaults shown in `.env.example`, or set them if you need these services on different ports.
 
-`LAN_SUBNET` and `VPN_SUBNET` are required for [nginx](#nginx-reverse-proxy), as are `TRUENAS_IP` and the `PVE1_IP`/`PVE2_IP`/`PBS_IP` of the [external devices it proxies](#proxying-external-devices-proxmox-ve-and-pbs). `HOMEPAGE_ALLOWED_HOSTS` is required for [Homepage](#homepage). `docker compose up` refuses to start the whole stack if any of these are missing. `GLANCES_PASSWORD` is also required, see [Glances](#glances), but it only fails that one container instead of the whole stack.
+`LAN_SUBNET` and `VPN_SUBNET` are required for [nginx](#nginx-reverse-proxy), as are `TRUENAS_IP` and the `PVE1_IP`/`PVE2_IP`/`PBS_IP` of the [external devices it proxies](#proxying-external-devices-proxmox-ve-and-pbs). `HOMEPAGE_ALLOWED_HOSTS` is required for [Homepage](#homepage). `docker compose up` refuses to start the whole stack if any of these are missing. `GLANCES_PASSWORD` is also required, see [Glances](#glances). Until it's set and `generate-glances-config.sh` has run, Glances stays unhealthy, and [nginx](#nginx-reverse-proxy), which waits for it, doesn't start.
 
 Start the services:
 
@@ -486,7 +486,7 @@ A system monitor: CPU load, RAM, disk and network usage of the machine it runs o
 > ./services/generate-glances-config.sh
 > ```
 >
-> Reads both straight from `.env` and writes `services/glances/<username>.pwd`, hashed the same way Glances' own `--password` flag would. Without it, the container crash-loops instead of starting: it tries to prompt for a password interactively, which fails non-interactively in Docker. [Homepage](#homepage)'s dashboard widget reads the same `.env` values to authenticate against Glances, so this also recreates Homepage to pick them up. Re-run with `--force` after changing either value in `.env`.
+> Reads both straight from `.env` and writes `services/glances/glances.env`: the password hashed with Glances' own code, plus the bind address that makes Glances reachable outside its container. Without it, Glances has no password, so it only listens inside its own container: nothing outside can reach it, and its healthcheck reports it unhealthy. [Homepage](#homepage)'s dashboard widget reads the same `.env` values to authenticate against Glances, so this also recreates Homepage to pick them up. Re-run with `--force` after changing either value in `.env`.
 
 #### Glances **Start**
 

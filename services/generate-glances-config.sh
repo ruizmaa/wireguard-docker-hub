@@ -1,7 +1,7 @@
 #!/bin/bash
-# Generates services/glances/<username>.pwd, the hashed password Glances' web server checks
-# HTTP Basic Auth against. Reads GLANCES_USERNAME and GLANCES_PASSWORD straight out of .env, the
-# same source of truth the glances service's -u flag and Homepage's widget use.
+# Generates services/glances/glances.env, loaded by the glances service: the password hash
+# Glances checks Basic Auth against, plus the 0.0.0.0 bind that only makes sense with it.
+# Reads GLANCES_PASSWORD (and validates GLANCES_USERNAME) from .env, same as Homepage's widget.
 # Set them in .env before running this.
 # Usage: ./services/generate-glances-config.sh [--force]
 set -eo pipefail
@@ -43,14 +43,14 @@ if [[ "$PASSWORD" == *'"'* || "$PASSWORD" == *"\\"* ]]; then
     exit 1
 fi
 
-# Rejects invalid characters that would break paths or argument parsing
+# Rejects invalid characters that would break Homepage's quoted YAML or the compose env var
 if [[ ! "$USERNAME" =~ ^[A-Za-z0-9_.-]+$ ]]; then
     echo -e "${RED}Error: GLANCES_USERNAME ('$USERNAME') must contain only letters, digits, '.', '_' or '-'.${NC}"
     exit 1
 fi
 
-OUT_DIR="$SCRIPT_DIR/glances"  # mounted into the glances container, see docker-compose.yml
-OUT_FILE="$OUT_DIR/$USERNAME.pwd"  # filename Glances itself expects: <username>.pwd
+OUT_DIR="$SCRIPT_DIR/glances"
+OUT_FILE="$OUT_DIR/glances.env"  # loaded by the glances service's env_file
 
 parse_force_flag "$@"
 
@@ -62,31 +62,29 @@ refuse_overwrite_without_force "$OUT_FILE"
 
 GLANCES_WAS_RUNNING="false"
 trap 'restart_service_if_was_running "$COMPOSE_FILE" glances "$GLANCES_WAS_RUNNING"' EXIT
-if [ "$FORCE" = "true" ]; then  # on first setup there's nothing running yet to stop
-    GLANCES_WAS_RUNNING=$(stop_service_if_running "$COMPOSE_FILE" glances "new password")
-fi
+# Not only on --force: Glances may already run without this file (e.g. started before this script)
+GLANCES_WAS_RUNNING=$(stop_service_if_running "$COMPOSE_FILE" glances "new password")
 
 echo -e "${YELLOW}-> Hashing the password with Glances' own binary (not a reimplementation)...${NC}"
-# Uses Glances' own hashing code
-hashed_password=$(printf '%s\n%s\n' "$PASSWORD" "$USERNAME" | docker run --rm -i "$IMAGE" python3 -c "
+# Uses Glances' own hashing code, password via stdin so it never shows up in `ps`
+hashed_password=$(printf '%s\n' "$PASSWORD" | docker run --rm -i "$IMAGE" python3 -c "
 import sys
-from glances.password import GlancesPassword
-password, username = sys.stdin.read().splitlines()[:2]
-gp = GlancesPassword(username=username)
-print(gp.hash_password(gp.get_hash(password)))
+from glances.security import hash_password
+print(hash_password(sys.stdin.readline().rstrip('\n')))
 ")
 
-# Don't write an empty/corrupt .pwd if docker run "succeeded" but printed nothing
-if [ -z "$hashed_password" ]; then
+# Don't write an empty/corrupt hash if docker run "succeeded" but printed something else
+if [[ ! "$hashed_password" =~ ^pbkdf2_sha256\$[0-9]+\$[0-9a-f]+\$[0-9a-f]+$ ]]; then
     echo -e "${RED}Error: couldn't compute the password hash.${NC}"
     exit 1
 fi
 
-# Write the hash to disk
+# Write it to disk, single-quoted so compose doesn't expand the hash's '$' separators
 mkdir -p "$OUT_DIR"
 OUT_TMP="$OUT_FILE.tmp"
-printf '%s' "$hashed_password" > "$OUT_TMP"
-chmod 600 "$OUT_TMP"
+# Created as 600 from the start (a stale tmp would keep its old mode), never readable by others
+rm -f "$OUT_TMP"
+(umask 077 && printf "GLANCES_OUTPUTS__PASSWORD='%s'\nGLANCES_OUTPUTS__BIND_ADDRESS=0.0.0.0\n" "$hashed_password" > "$OUT_TMP")
 mv "$OUT_TMP" "$OUT_FILE"
 
 echo -e "${GREEN}-> Generated $OUT_FILE.${NC}"
