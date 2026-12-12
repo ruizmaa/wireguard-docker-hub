@@ -1,6 +1,6 @@
 #!/bin/bash
 # Shared *.home.arpa rewrite logic for generate-adguard-config.sh and sync-adguard-rewrites.sh. Not meant to be run directly.
-# Usage: source this file (after colors.sh, uses $RED/$NC), call load_rewrite_subnets, load_service_hosts and
+# Usage: source this file (after colors.sh, uses $YELLOW/$RED/$NC), call load_rewrite_subnets, load_service_hosts and
 # detect_rewrite_ips, then the functions below.
 
 # Prints only the `user_rules:` block
@@ -36,11 +36,32 @@ load_service_hosts() {
     done
 }
 
-# Sets LAN_IP/VPN_IP, this host's own address in each zone. Exits with a clear error if either can't be found
+# Returns 0 if $1 is exactly one IPv4 address (not several lines, no spaces)
+is_single_ipv4() {
+    [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]
+}
+
+# Prints the first of the detected IPs in $3 (one per line), $1 says where they're from and $2 which override picks another
+first_detected_ip() {
+    local where="$1" override="$2" ips="$3"
+    # Several (e.g. Ethernet and Wi-Fi on the LAN): the first is the one the kernel prefers. Warned on stderr, not printed
+    if [ "$(printf '%s\n' "$ips" | wc -l)" -gt 1 ]; then
+        echo -e "${YELLOW}-> Several IPs for this host on $where (${ips//$'\n'/, }), using the first one. Set $override=<ip> to pick another.${NC}" >&2
+    fi
+    printf '%s' "${ips%%$'\n'*}"
+}
+
+# Sets LAN_IP/VPN_IP, this host's own address in each zone. Exits with a clear error if either can't be found or isn't one IP
 detect_rewrite_ips() {
+    local detected
     # ADGUARD_LAN_IP overrides autodetection (e.g. CI, which is never on $LAN_SUBNET)
-    #         Overwrite       Get the real host's IP on the LAN_SUBNET
-    LAN_IP="${ADGUARD_LAN_IP:-$(ip -4 route show scope link | awk -v subnet="$LAN_SUBNET" '$1 == subnet { for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1) }' || true)}"    # `|| true`: don't let set -e kill the script before the check below can
+    if [ -n "$ADGUARD_LAN_IP" ]; then
+        LAN_IP="$ADGUARD_LAN_IP"
+    else
+        # This host's IPs on LAN_SUBNET, from its routes. `|| true`: don't let set -e kill the script before the check below can
+        detected=$(ip -4 route show scope link | awk -v subnet="$LAN_SUBNET" '$1 == subnet { for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1) }' || true)
+        LAN_IP=$(first_detected_ip "$LAN_SUBNET" ADGUARD_LAN_IP "$detected")
+    fi
 
     # If LAN_IP is empty, an error occurred
     if [ -z "$LAN_IP" ]; then
@@ -48,15 +69,30 @@ detect_rewrite_ips() {
         echo "Set ADGUARD_LAN_IP=<ip> to override (e.g. this host isn't directly on that subnet, or you're in CI)."
         exit 1
     fi
+    # A typo'd override (192.168.1, a trailing space...): would write a broken rule
+    if ! is_single_ipv4 "$LAN_IP"; then
+        echo -e "${RED}Error: ADGUARD_LAN_IP must be one IPv4 address, got: '${LAN_IP//$'\n'/, }'.${NC}"
+        exit 1
+    fi
 
     # ADGUARD_VPN_IP overrides autodetection (e.g. CI, or wg0 not up yet)
-    #         Overwrite       Get this host's tunnel IP from wg0
-    VPN_IP="${ADGUARD_VPN_IP:-$(ip -4 -o addr show dev wg0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 || true)}"    # `|| true`: same as above
+    if [ -n "$ADGUARD_VPN_IP" ]; then
+        VPN_IP="$ADGUARD_VPN_IP"
+    else
+        # This host's tunnel IPs on wg0. `|| true`: same as above
+        detected=$(ip -4 -o addr show dev wg0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 || true)
+        VPN_IP=$(first_detected_ip wg0 ADGUARD_VPN_IP "$detected")
+    fi
 
     # If VPN_IP is empty, an error occurred
     if [ -z "$VPN_IP" ]; then
         echo -e "${RED}Error: couldn't detect this host's WireGuard tunnel IP (wg0).${NC}"
         echo "Set ADGUARD_VPN_IP=<ip> to override (e.g. wg0 isn't up on this host yet, or you're in CI)."
+        exit 1
+    fi
+    # A typo'd override: same as above
+    if ! is_single_ipv4 "$VPN_IP"; then
+        echo -e "${RED}Error: ADGUARD_VPN_IP must be one IPv4 address, got: '${VPN_IP//$'\n'/, }'.${NC}"
         exit 1
     fi
 }

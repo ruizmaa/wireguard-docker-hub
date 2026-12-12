@@ -243,6 +243,45 @@ jobs:
               exit 1
             fi
           done
+
+          # --- Path: two NICs on the LAN (Ethernet + Wi-Fi) and two addresses on wg0: the first of each, with a warning ---
+          several_ips() {
+            unset ADGUARD_LAN_IP ADGUARD_VPN_IP
+            # Fake `ip`: two routes on LAN_SUBNET, two addresses on wg0
+            ip() {
+              case "$*" in
+                *route*) printf '%s\n' "192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.10 metric 100" \
+                                        "192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.11 metric 600" ;;
+                *wg0*) printf '%s\n' "5: wg0    inet 10.13.13.10/32 scope global wg0" \
+                                      "5: wg0    inet 10.13.13.20/32 scope global wg0" ;;
+              esac
+            }
+            detect_rewrite_ips
+            echo "picked $LAN_IP $VPN_IP"
+          }
+          if ! output=$(several_ips 2>&1); then
+            echo "expected detect_rewrite_ips to pick the first IP of each, but it failed: $output"
+            exit 1
+          fi
+          expect_same "IPs picked" "$(grep '^picked' <<<"$output")" "picked 192.168.1.10 10.13.13.10"
+          for warning in "(192.168.1.10, 192.168.1.11), using the first one" "(10.13.13.10, 10.13.13.20), using the first one"; do
+            if ! grep -qF "$warning" <<<"$output"; then
+              echo "expected a warning listing every IP ('$warning'), got: $output"
+              exit 1
+            fi
+          done
+
+          # --- Path: a malformed override, in either zone, must fail, not write a broken rule ---
+          for bad in $'192.168.1.10\n192.168.1.11' 192.168.1 "192.168.1.10 "; do
+            if (ADGUARD_LAN_IP="$bad" detect_rewrite_ips > /dev/null); then
+              echo "expected detect_rewrite_ips to refuse ADGUARD_LAN_IP='$bad', but it returned 0"
+              exit 1
+            fi
+            if (ADGUARD_VPN_IP="$bad" detect_rewrite_ips > /dev/null); then
+              echo "expected detect_rewrite_ips to refuse ADGUARD_VPN_IP='$bad', but it returned 0"
+              exit 1
+            fi
+          done
           echo "adguard-rewrites.sh rebuilds only nginx's rules and keeps the rest byte for byte"
 
       # The deploy's path: run as the config's owner, not root (the smoke test can only run it with sudo)
