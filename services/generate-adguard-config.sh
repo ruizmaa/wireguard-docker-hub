@@ -213,7 +213,7 @@ END {
 OUT_TMP="$OUT_FILE.tmp"
 if ! NAME_LINE="$name_line" PASSWORD_LINE="$password_line" USER_RULES_BLOCK="$USER_RULES_BLOCK" \
     awk "$AWK_PROGRAM" "$TEMPLATE_FILE" > "$OUT_TMP"; then
-    echo -e "${RED}Error: couldn't substitute the admin name/password into $TEMPLATE_FILE. Its format may have changed.${NC}"
+    echo -e "${RED}Error: couldn't substitute the admin name/password or user_rules: into $TEMPLATE_FILE. Its format may have changed.${NC}"
     rm -f "$OUT_TMP"
     exit 1
 fi

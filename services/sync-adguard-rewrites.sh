@@ -94,10 +94,7 @@ compute_user_rules "$LIVE_FILE" || exit 1
 
 # Written to a temp file first, then mv for an atomic swap: a failure here leaves the live config alone
 OUT_TMP=$(mktemp "$LIVE_FILE.XXXXXX")
-if ! USER_RULES_BLOCK="$USER_RULES_BLOCK" awk "$USER_RULES_SUBST_AWK"'
-{ print }
-END { if (user_rules_subs != 1) { print "expected exactly 1 user_rules: block, got " user_rules_subs + 0 > "/dev/stderr"; exit 1 } }
-' "$LIVE_FILE" > "$OUT_TMP"; then
+if ! USER_RULES_BLOCK="$USER_RULES_BLOCK" awk "$USER_RULES_SUBST_AWK"'{ print }' "$LIVE_FILE" > "$OUT_TMP"; then
     echo -e "${RED}Error: couldn't rewrite the user_rules: block of $LIVE_FILE. Its format may have changed.${NC}"
     exit 1
 fi

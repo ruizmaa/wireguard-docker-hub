@@ -8,12 +8,18 @@ user_rules_block() {
     awk '/^user_rules:/{f=1} f && !/^user_rules:/ && /^[^ ]/{exit} f'
 }
 
-# awk fragment that swaps the user_rules: block for $USER_RULES_BLOCK, counting swaps in user_rules_subs
+# awk fragment that swaps the user_rules: block for $USER_RULES_BLOCK, failing unless there's exactly one
 # shellcheck disable=SC2034 # read by the scripts that source this file
 USER_RULES_SUBST_AWK='
 /^user_rules:/ { printf "%s", ENVIRON["USER_RULES_BLOCK"]; user_rules_subs++; u = 1; next }
 u && /^[^ ]/ { u = 0 }                           # left it: next top-level key
 u { next }                                       # drops the old block lines
+END {                                            # runs before any END of the caller
+    if (user_rules_subs != 1) {
+        print "expected exactly 1 user_rules: block, got " user_rules_subs + 0 > "/dev/stderr"
+        exit 1
+    }
+}
 '
 
 # Sets LAN_SUBNET/VPN_SUBNET from nginx's environment in <compose_json>, both empty if nginx isn't deployed
