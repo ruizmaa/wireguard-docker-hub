@@ -1196,31 +1196,21 @@ jobs:
           fi
           echo "the generated config has no blank lines or empty entries in user_rules:"
 
-          # --- Path: template's password: line format changes, the awk substitution guard must catch it ---
-          rm -f adguard/conf/AdGuardHome.yaml
-          cp adguard/AdGuardHome.yaml.template /tmp/AdGuardHome.yaml.template.bak
-          sed -i 's/^    password:/  password:/' adguard/AdGuardHome.yaml.template
-
-          set +e
-          output=$(ADGUARD_SETUP_USER=admin ADGUARD_SETUP_PASSWORD=CI-TESTING-ONLY-NOT-A-REAL-PASSWORD ADGUARD_LAN_IP=192.168.1.10 ADGUARD_VPN_IP=10.13.13.10 ./generate-adguard-config.sh 2>&1)
-          status=$?
-          set -e
-          mv /tmp/AdGuardHome.yaml.template.bak adguard/AdGuardHome.yaml.template
-
-          if [ "$status" -eq 0 ]; then
-            echo "expected generate-adguard-config.sh to fail when the template's password: line format changed, but it exited 0"
+          # --- Path: the config just generated is the image's own wizard file, only users: and user_rules: differ ---
+          # An independent wizard run of the same image, with another user, compared without those 2 blocks
+          image=$(docker compose config --format json | jq -r '.services.adguard.image')
+          independent=$(source ../scripts/lib/colors.sh && source ../scripts/lib/adguard-wizard.sh && run_adguard_wizard "$image" other other-CI-password-not-real)
+          without_users_and_rules() { awk '/^(users|user_rules):/{f=1;next} f && /^[^ ]/{f=0} !f'; }
+          if ! diff <(without_users_and_rules < adguard/conf/AdGuardHome.yaml) <(printf '%s\n' "$independent" | without_users_and_rules); then
+            echo "expected the generated config to be $image's own defaults, apart from users: and user_rules:"
             exit 1
           fi
-          if ! echo "$output" | grep -q "couldn't substitute the admin name/password"; then
-            echo "expected the awk substitution-guard error, got:"
-            echo "$output"
+          # Yours only: owned by the runner, mode 600
+          if [ "$(stat -c '%U %a' adguard/conf/AdGuardHome.yaml)" != "$(id -un) 600" ]; then
+            echo "expected the generated config owned by $(id -un) with mode 600, got $(stat -c '%U %a' adguard/conf/AdGuardHome.yaml)"
             exit 1
           fi
-          if [ -f adguard/conf/AdGuardHome.yaml ]; then
-            echo "a failed substitution must not leave a generated config file behind"
-            exit 1
-          fi
-          echo "a malformed template password: line correctly triggers the substitution guard"
+          echo "the generated config is $image's own defaults, with your user and nginx's rules, private to you"
 
           # --- Path: admin username/password with JSON-breaking characters must round-trip via jq's escaping ---
           rm -f adguard/conf/AdGuardHome.yaml
@@ -1252,7 +1242,7 @@ jobs:
             exit 1
           fi
           if ! grep -q 'user_rules: \[\]' adguard/conf/AdGuardHome.yaml; then
-            echo "expected the template's untouched (empty) user_rules: to pass through as-is"
+            echo "expected the wizard's untouched (empty) user_rules: to pass through as-is"
             exit 1
           fi
           echo "no-nginx path correctly skips DNS-rewrite handling"
@@ -1496,9 +1486,10 @@ jobs:
           echo "backup-adguard-config.sh left a censored copy in the runner's home and touched nothing else"
 
       # A different password than before, so the checks below can tell rotation actually happened
-      - name: Regenerate AdGuard from the template with a different password
+      - name: Regenerate AdGuard with --force and a different password
         working-directory: services
         run: |
+          backups_before=$(ls "$HOME"/adguard-backups)
           export ADGUARD_SETUP_USER=admin
           export ADGUARD_SETUP_PASSWORD=CI-SECOND-PASSWORD-ALSO-NOT-REAL
           export ADGUARD_LAN_IP=192.168.1.10
@@ -1507,6 +1498,18 @@ jobs:
           sudo chown -R 1000:1000 adguard
           # No manual "docker compose start adguard" here
           # The checks below rely on the script's own cleanup trap having restarted it
+
+          # Backed up first: the newest backup is this run's, and still has the rewrite added via the API
+          newest=$(ls "$HOME"/adguard-backups | tail -n 1)
+          if [ "$(ls "$HOME"/adguard-backups)" = "$backups_before" ] || ! grep -q "ci-smoke-test.home.arpa" "$HOME/adguard-backups/$newest"; then
+            echo "expected --force to back up the config before rebuilding it, got: $(ls "$HOME"/adguard-backups)"
+            exit 1
+          fi
+          # Rebuilt from the image's defaults: the rewrite added via the API is gone from the live config
+          if sudo grep -q "ci-smoke-test.home.arpa" adguard/conf/AdGuardHome.yaml; then
+            echo "expected --force to rebuild the whole config, but the rewrite added via the API is still there"
+            exit 1
+          fi
 
       - name: Verify the password rotated
         run: |
@@ -1521,7 +1524,14 @@ jobs:
           old_login=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/control/login \
             -H "Content-Type: application/json" -d '{"name":"admin","password":"CI-TESTING-ONLY-NOT-A-REAL-PASSWORD"}')
           if [ "$old_login" = "200" ]; then
-            echo "the old password still works -- regenerating from the template didn't rotate it"
+            echo "the old password still works -- generate --force didn't rotate it"
+            exit 1
+          fi
+
+          # And the session opened before the regenerate, since --force deletes sessions.db
+          old_session=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/adg-cookies.txt http://127.0.0.1:8080/control/status)
+          if [ "$old_session" = "200" ]; then
+            echo "the session opened before --force still works -- sessions.db wasn't deleted"
             exit 1
           fi
 
@@ -1533,27 +1543,40 @@ jobs:
             exit 1
           fi
 
-      # Regression test: a mid-script --force failure used to leave adguard stopped with its
-      # live config already truncated (`> $OUT_FILE` destroys it before awk even runs).
+      # A --force that fails after stopping adguard must restart it, with its config untouched
       - name: Verify a failed --force regenerate doesn't take down or corrupt adguard
         working-directory: services
         run: |
+          # A login, so there's a sessions.db for --force to delete
+          curl -sf -o /dev/null -X POST http://127.0.0.1:8080/control/login \
+            -H "Content-Type: application/json" -d '{"name":"admin","password":"CI-SECOND-PASSWORD-ALSO-NOT-REAL"}'
+          if ! sudo test -f adguard/work/data/sessions.db; then
+            echo "expected a sessions.db after logging in"
+            exit 1
+          fi
           before_hash=$(sudo md5sum adguard/conf/AdGuardHome.yaml | cut -d' ' -f1)
-          sudo cp adguard/AdGuardHome.yaml.template /tmp/AdGuardHome.yaml.template.bak
-          sudo sed -i 's/^    password:/  password:/' adguard/AdGuardHome.yaml.template
 
           export ADGUARD_SETUP_USER=admin
           export ADGUARD_SETUP_PASSWORD=CI-THIRD-PASSWORD-ALSO-NOT-REAL
           export ADGUARD_LAN_IP=192.168.1.10
           export ADGUARD_VPN_IP=10.13.13.10
+          # Immutable: its rm fails even as root, after adguard is already stopped
+          # AdGuard can't start either until chattr -i below, the restart policy brings it back then
+          sudo chattr +i adguard/work/data/sessions.db
           set +e
           output=$(sudo -E ./generate-adguard-config.sh --force 2>&1)
           status=$?
           set -e
-          sudo mv /tmp/AdGuardHome.yaml.template.bak adguard/AdGuardHome.yaml.template
+          sudo chattr -i adguard/work/data/sessions.db
 
-          if [ "$status" -eq 0 ]; then
-            echo "expected the corrupted template to make --force fail, but it exited 0"
+          if [ "$status" -eq 0 ] || ! echo "$output" | grep -q "couldn't delete .*sessions.db"; then
+            echo "expected a sessions.db that can't be deleted to make --force fail, got (exit $status):"
+            echo "$output"
+            exit 1
+          fi
+          # Failed after stopping adguard, the case this step is about
+          if ! echo "$output" | grep -q "Stopping the running adguard container"; then
+            echo "expected --force to fail after stopping adguard, got:"
             echo "$output"
             exit 1
           fi

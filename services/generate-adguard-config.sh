@@ -1,5 +1,6 @@
 #!/bin/bash
-# Generates services/adguard/conf/AdGuardHome.yaml with a real admin password hash.
+# Installs AdGuard without its web wizard: writes services/adguard/conf/AdGuardHome.yaml with the defaults of the
+# compose's image, your admin user and the *.home.arpa rules (if nginx is used). Any existing config is backed up first.
 # Usage: ./services/generate-adguard-config.sh [--force]
 # Non-interactive (e.g. CI): set ADGUARD_SETUP_USER and ADGUARD_SETUP_PASSWORD.
 set -eo pipefail
@@ -11,8 +12,6 @@ source "$SCRIPT_DIR/../scripts/lib/colors.sh"
 source "$SCRIPT_DIR/../scripts/lib/writable-guard.sh"
 # shellcheck source=scripts/lib/force-flag.sh
 source "$SCRIPT_DIR/../scripts/lib/force-flag.sh"
-# shellcheck source=scripts/lib/adguard-users.sh
-source "$SCRIPT_DIR/../scripts/lib/adguard-users.sh"
 # shellcheck source=scripts/lib/restart-guard.sh
 source "$SCRIPT_DIR/../scripts/lib/restart-guard.sh"
 # shellcheck source=scripts/lib/adguard-rewrites.sh
@@ -31,9 +30,10 @@ IMAGE=$(echo "$compose_json" | jq -r '.services.adguard.image')
 
 OUT_DIR="$SCRIPT_DIR/adguard/conf"
 OUT_FILE="$OUT_DIR/AdGuardHome.yaml"
-TEMPLATE_FILE="$SCRIPT_DIR/adguard/AdGuardHome.yaml.template"
 # Also created so docker compose up doesn't create it as root first
 WORK_DIR="$SCRIPT_DIR/adguard/work"
+# AdGuard's open logins, deleted so nobody stays logged in to the old config
+SESSIONS_FILE="$WORK_DIR/data/sessions.db"
 
 parse_force_flag "$@"
 
@@ -43,20 +43,6 @@ guard_writable_file "$OUT_FILE"
 
 # Refuse to overwrite an existing config unless the caller explicitly opted in
 refuse_overwrite_without_force "$OUT_FILE"
-
-# The template is tracked in git and should always exist, if not raise an error
-if [ ! -f "$TEMPLATE_FILE" ]; then
-    echo -e "${RED}Error: $TEMPLATE_FILE is missing.${NC}"
-    exit 1
-fi
-
-# With more than one admin account, they'd all get overwritten with the same one
-admin_count=$(count_admin_accounts < "$TEMPLATE_FILE")
-if [ "$admin_count" -ne 1 ]; then
-    echo -e "${RED}Error: $TEMPLATE_FILE has $admin_count admin accounts; this script only supports managing exactly one.${NC}"
-    echo "Edit the extra accounts in by hand after generating, or remove them from the template first."
-    exit 1
-fi
 
 # Both env vars set (e.g. CI): use them directly, no prompts
 if [ -n "$ADGUARD_SETUP_USER" ] && [ -n "$ADGUARD_SETUP_PASSWORD" ]; then
@@ -86,28 +72,44 @@ if [ -z "$admin_user" ] || [ -z "$admin_password" ]; then
     exit 1
 fi
 
-# Split-horizon DNS for *.home.arpa (see SERVICES.md), only if nginx is in this deployment.
+# Split-horizon DNS for *.home.arpa (see SERVICES.md), only if nginx is in this deployment
 load_rewrite_subnets "$compose_json"
-USER_RULES_BLOCK=""
-
 # LAN_SUBNET is only set on nginx's environment block, so its presence means nginx is deployed
-# This whole block only fills in USER_RULES_BLOCK
 if [ -n "$LAN_SUBNET" ]; then
-
-    # One <name>.home.arpa per conf.d/ template, pointed at this host's LAN and VPN IPs
+    # One <name>.home.arpa per conf.d/ template, pointed at this host's LAN and VPN IPs. Before the wizard, so a missing IP fails fast
     load_service_hosts "$SCRIPT_DIR/nginx/templates/conf.d"
     detect_rewrite_ips
+fi
 
-    # Rebuilds the template's user_rules: with them, keeping every other custom rule as-is
-    compute_user_rules "$TEMPLATE_FILE" || exit 1
+# Runs on every exit path: removes the throwaway container and a half-written file, restarts adguard if this script stopped it
+ADGUARD_WAS_RUNNING="false"
+OUT_TMP=""
+cleanup() {
+    docker rm -f "$ADGUARD_WIZARD_CONTAINER" > /dev/null 2>&1 || true
+    [ -z "$OUT_TMP" ] || rm -f "$OUT_TMP"
+    # AdGuard left down means no DNS on the LAN: fail even if the config was generated
+    restart_service_if_was_running "$COMPOSE_FILE" adguard "$ADGUARD_WAS_RUNNING" || exit 1
+}
+trap cleanup EXIT
 
-    # Shows every nginx rule (new, changed, unchanged, removed), then the custom ones kept
+# The whole file a real AdGuard writes: this image's defaults plus your user and its password hash. Its errors are already printed
+wizard_config=$(run_adguard_wizard "$IMAGE" "$admin_user" "$admin_password")
+
+# Create the config and working (blocklists/query log/stats) directories with your user
+mkdir -p "$OUT_DIR" "$WORK_DIR"
+
+# Built next to the live file, then mv for an atomic swap: a failure before that leaves the live config alone
+OUT_TMP=$(mktemp "$OUT_FILE.XXXXXX")
+printf '%s\n' "$wizard_config" > "$OUT_TMP"
+
+# Only with nginx: its *.home.arpa rules added to the wizard's file, once you confirm them
+if [ -n "$LAN_SUBNET" ]; then
+    # The wizard's user_rules: (empty) with nginx's rules added
+    compute_user_rules "$OUT_TMP" || exit 1
+
+    # Shows every nginx rule before writing anything
     echo "DNS rewrites for *.home.arpa (managed by nginx, split by zone):"
     printf '%s\n' "${REWRITE_REPORT[@]}"
-    if [ "${#KEPT_RULES[@]}" -gt 0 ]; then
-        echo "Other existing custom rules, kept as-is:"
-        printf '    %s\n' "${KEPT_RULES[@]}"
-    fi
 
     # Ask for confirmation unless running non-interactively (CI sets both env vars)
     if [ -z "$ADGUARD_SETUP_USER" ] || [ -z "$ADGUARD_SETUP_PASSWORD" ]; then
@@ -117,83 +119,38 @@ if [ -n "$LAN_SUBNET" ]; then
             exit 1
         fi
     fi
-fi
 
-# GENERATE CONFIG VIA THROWAWAY CONTAINER
-# Runs on every exit path. Removes the throwaway container if interrupted, and restarts adguard if this script stopped it
-cleanup() {
-    docker rm -f "$ADGUARD_WIZARD_CONTAINER" > /dev/null 2>&1 || true
-    # AdGuard left down means no DNS on the LAN: fail even if the config was generated
-    restart_service_if_was_running "$COMPOSE_FILE" adguard "$ADGUARD_WAS_RUNNING" || exit 1
-}
-trap cleanup EXIT
-
-# A real AdGuard writes the password hash, not a reimplementation. Its errors are already printed
-wizard_config=$(run_adguard_wizard "$IMAGE" "$admin_user" "$admin_password")
-
-# The real adguard container only reads its config at startup
-# It must be stopped for a regenerate to take effect
-ADGUARD_WAS_RUNNING="false"
-if [ "$FORCE" = "true" ]; then
-    ADGUARD_WAS_RUNNING=$(stop_service_if_running "$COMPOSE_FILE" adguard "new config")
-fi
-
-# Create the confing and working (blocklists/query/log/stats) directories with your user
-mkdir -p "$OUT_DIR" "$WORK_DIR"
-
-# The users block AdGuard itself wrote (with the real password hash)
-users_live=$(printf '%s\n' "$wizard_config" | users_block)
-if [ -z "$users_live" ]; then
-    echo -e "${RED}Error: couldn't find the users: block in the throwaway container's config.${NC}"
-    exit 1
-fi
-# These 2 lines are all we need from it
-name_line=$(printf '%s\n' "$users_live" | grep '^  - name:')
-password_line=$(printf '%s\n' "$users_live" | grep '^    password:')
-
-# The template has everything else (blocklists, filters...)
-# Only account/password and the user_rules are computed dynamically and spliced in
-# Substitution 1: swap the real name/password from above
-AWK_PROGRAM='
-/^users:/ { f = 1 }                              # entering the users: block
-f && !/^users:/ && /^[^ ]/ { f = 0 }             # left it: next top-level key
-f && /^  - name:/ { print ENVIRON["NAME_LINE"]; name_subs++; next }
-f && /^    password:/ { print ENVIRON["PASSWORD_LINE"]; password_subs++; next }
-'
-if [ -n "$LAN_SUBNET" ]; then
-    # Substitution 2: swap the whole user_rules: block for the one computed above
-    AWK_PROGRAM="$AWK_PROGRAM$USER_RULES_SUBST_AWK"
-fi
-
-# Fails loudly if these substitutions stop matching anything
-AWK_PROGRAM="$AWK_PROGRAM"'
-{ print }
-END {
-    if (name_subs != 1 || password_subs != 1) {
-        print "expected exactly 1 name/password substitution, got " name_subs "/" password_subs > "/dev/stderr"
+    # Swaps the user_rules: block for the one computed above
+    if ! printf '%s\n' "$wizard_config" | USER_RULES_BLOCK="$USER_RULES_BLOCK" awk "$USER_RULES_SUBST_AWK"'{ print }' > "$OUT_TMP"; then
+        echo -e "${RED}Error: couldn't add the *.home.arpa rules to the wizard's user_rules:. Its format may have changed.${NC}"
         exit 1
-    }
-}
-'
+    fi
+fi
 
-# Written to a temp file first: a failed --force regenerate must leave the live config alone,
-OUT_TMP="$OUT_FILE.tmp"
-if ! NAME_LINE="$name_line" PASSWORD_LINE="$password_line" USER_RULES_BLOCK="$USER_RULES_BLOCK" \
-    awk "$AWK_PROGRAM" "$TEMPLATE_FILE" > "$OUT_TMP"; then
-    echo -e "${RED}Error: couldn't substitute the admin name/password or user_rules: into $TEMPLATE_FILE. Its format may have changed.${NC}"
-    rm -f "$OUT_TMP"
+# Read/write for your user only, owned by you even under sudo (e.g. --force)
+chmod 600 "$OUT_TMP"
+chown "${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}" "$OUT_TMP"
+
+# AdGuard is stopped and its logins closed first
+# AdGuard rewrites its own config while running, and only reads it at startup
+ADGUARD_WAS_RUNNING=$(stop_service_if_running "$COMPOSE_FILE" adguard "new config")
+# Once stopped, so the backup is exactly the file replaced. No backup means nothing changes
+if [ -f "$OUT_FILE" ] && ! "$SCRIPT_DIR/backup-adguard-config.sh"; then
+    echo -e "${RED}Error: couldn't back up $OUT_FILE, nothing changed.${NC}"
     exit 1
 fi
-# Owned by the real user even under sudo (e.g. --force), then mv for an atomic swap
-chown "${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}" "$OUT_TMP"
+# Closes every open login. Before the swap, so a failure here leaves the old config in place
+if ! rm -f "$SESSIONS_FILE"; then
+    echo -e "${RED}Error: couldn't delete $SESSIONS_FILE, nothing changed. Run this script with sudo.${NC}"
+    exit 1
+fi
+
+# The new config replaces the old one in a single step. Emptied so the cleanup trap doesn't try to delete it
 mv "$OUT_TMP" "$OUT_FILE"
+OUT_TMP=""
+echo -e "${GREEN}-> Generated $OUT_FILE with $IMAGE's defaults and your admin user.${NC}"
 
-# Read/write for your user only
-chmod 600 "$OUT_FILE"
-echo -e "${GREEN}-> Generated $OUT_FILE from your tracked template, with a fresh password hash.${NC}"
-
-# Restarting adguard (if this script stopped it) is handled by the cleanup trap above,
-
+# Restarting adguard (if this script stopped it) is handled by the cleanup trap above
 echo "   Upstream DNS and blocklists (see SERVICES.md) are still set from AdGuard's own web UI after it's up."
 if [ -n "$LAN_SUBNET" ]; then
     echo "   DNS for *.home.arpa was set automatically above, for both LAN and VPN clients (nginx is in use)."
