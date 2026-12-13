@@ -2,7 +2,7 @@
 # Copies the live services/adguard/conf/AdGuardHome.yaml into the tracked
 # adguard/AdGuardHome.yaml.template, with the username/password replaced by
 # placeholders so neither reaches git.
-# Usage: ./services/snapshot-adguard-config.sh
+# Usage: ./services/backup-adguard-config.sh
 set -e
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"

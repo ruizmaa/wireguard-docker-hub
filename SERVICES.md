@@ -161,7 +161,7 @@ If you're using [nginx](#nginx-reverse-proxy), `generate-adguard-config.sh` alre
 `services/adguard/conf/AdGuardHome.yaml` is rewritten by AdGuard itself on every change (blocklists, rewrites, upstream servers...), including your real password hash. Not something to commit as-is in a public repo.
 
 ```bash
-./services/snapshot-adguard-config.sh
+./services/backup-adguard-config.sh
 ```
 
 Copies that live file into the tracked `services/adguard/AdGuardHome.yaml.template`, with the password replaced by an obvious placeholder. Review the diff and `git add`/commit it yourself. Next time you run `generate-adguard-config.sh` (e.g. on a reinstall, or to rotate the password), it rebuilds from this template plus a fresh real password, so nothing you configured is lost.

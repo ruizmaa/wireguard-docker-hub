@@ -1157,7 +1157,7 @@ jobs:
           # entries in user_rules: (regression test: USER_RULES_BLOCK already ends in \n, so a
           # bare awk `print` on top of it left a trailing blank line that got treated as a
           # foreign rule on the next regenerate and persisted as a literal `- ''` entry) ---
-          ./snapshot-adguard-config.sh
+          ./backup-adguard-config.sh
           rm -f adguard/conf/AdGuardHome.yaml
           ADGUARD_SETUP_USER=admin ADGUARD_SETUP_PASSWORD=CI-TESTING-ONLY-NOT-A-REAL-PASSWORD ADGUARD_LAN_IP=192.168.1.10 ADGUARD_VPN_IP=10.13.13.10 ./generate-adguard-config.sh --force
 
@@ -1447,7 +1447,7 @@ jobs:
         run: |
           # Stopped so the live config file isn't being written while we copy it
           sudo docker compose stop adguard
-          sudo ./snapshot-adguard-config.sh
+          sudo ./backup-adguard-config.sh
           # Restart it: the next step's --force only restarts adguard if it was running when it started
           sudo docker compose start adguard
           # The rewrite added via the API earlier must have made it into the template
