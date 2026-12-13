@@ -134,16 +134,16 @@ A DNS server that blocks ads/trackers and resolves your own service names (`*.ho
 > ./services/generate-adguard-config.sh
 > ```
 >
-> Prompts for an admin username/password (hidden input), then generates `services/adguard/conf/AdGuardHome.yaml` for you. Web port `80`/DNS port `53` on all interfaces, matching what [nginx](#nginx-reverse-proxy) expects. Skips AdGuard's own first-run wizard entirely: DNS and the web UI are live immediately on first boot. Re-run with `--force` to regenerate it (e.g. to change the password).
+> Prompts for an admin username/password (hidden input, or set `ADGUARD_SETUP_USER`/`ADGUARD_SETUP_PASSWORD`), then generates `services/adguard/conf/AdGuardHome.yaml` with the image's own defaults, by running AdGuard's setup wizard in a throwaway container. Web port `80`/DNS port `53` on all interfaces, matching what [nginx](#nginx-reverse-proxy) expects. DNS and the web UI are live immediately on first boot.
 >
-> If [nginx](#nginx-reverse-proxy) is in use, it also sets up split-horizon DNS for `adguard.home.arpa`/`homepage.home.arpa`/`jellyfin.home.arpa`/`qbittorrent.home.arpa`/`prowlarr.home.arpa`/`jackett.home.arpa`/`lidarr.home.arpa`/`radarr.home.arpa`/`sonarr.home.arpa`/`syncthing.home.arpa`/`dockge.home.arpa`/`glances.home.arpa`/`truenas.home.arpa`/`pve1.home.arpa`/`pve2.home.arpa`/`pbs.home.arpa`, showing what it's about to change before asking for confirmation:
+> `--force` rebuilds an existing config from scratch (changes made in the web UI are lost, a [backup](#adguard-backups) is made first) and closes every open login. To only change the password, use [`change-adguard-password.sh`](#adguard-password) instead.
+>
+> If [nginx](#nginx-reverse-proxy) is in use, it also sets up split-horizon DNS for `adguard.home.arpa`/`homepage.home.arpa`/`jellyfin.home.arpa`/`qbittorrent.home.arpa`/`prowlarr.home.arpa`/`jackett.home.arpa`/`lidarr.home.arpa`/`radarr.home.arpa`/`sonarr.home.arpa`/`syncthing.home.arpa`/`dockge.home.arpa`/`glances.home.arpa`/`truenas.home.arpa`/`pve1.home.arpa`/`pve2.home.arpa`/`pbs.home.arpa`, printing every rule it adds:
 >
 > - LAN clients resolve them to this host's LAN IP, found via a route lookup against `LAN_SUBNET` (overridable with `ADGUARD_LAN_IP`, CI sets this).
 > - VPN (WireGuard) clients resolve them to this host's own tunnel IP instead, read from its `wg0` interface (overridable with `ADGUARD_VPN_IP`, CI sets this).
 >
 > No WireGuard changes needed: nginx already listens on `wg0`, so this works without widening the VPS peer's `AllowedIPs` (see [README](README.md)).
->
-> Everything except the password comes from the tracked `services/adguard/AdGuardHome.yaml.template` (see [Tracking your config](#tracking-your-config) below).
 >
 > The split-horizon rules above only resolve names once a client is already using AdGuard as its DNS server. For your roaming (phone/laptop) VPN clients, set `PEERDNS` in the VPS's `.env` (see `.env.example`), then regenerate/re-import that peer's config so it picks up the change.
 
@@ -156,15 +156,25 @@ Log in at `http://<SERVER_IP>:8080` with the username/password you gave the scri
 
 If you're using [nginx](#nginx-reverse-proxy), `generate-adguard-config.sh` already set up `adguard.home.arpa`/`homepage.home.arpa`/`jellyfin.home.arpa`/`qbittorrent.home.arpa`/`prowlarr.home.arpa`/`jackett.home.arpa`/`lidarr.home.arpa`/`radarr.home.arpa`/`sonarr.home.arpa`/`syncthing.home.arpa`/`dockge.home.arpa`/`glances.home.arpa`/`truenas.home.arpa`/`pve1.home.arpa`/`pve2.home.arpa`/`pbs.home.arpa` for you as *Custom rules* (`Filters > Custom rules`), split by LAN/VPN, nothing to do manually. Services added to or dropped from nginx later get their rules updated automatically on every deploy, by `services/update-services-in-adguard.sh` (your own custom rules are kept).
 
-#### Tracking your config
+#### AdGuard **Password**
 
-`services/adguard/conf/AdGuardHome.yaml` is rewritten by AdGuard itself on every change (blocklists, rewrites, upstream servers...), including your real password hash. Not something to commit as-is in a public repo.
+AdGuard's web UI can't change the admin password, so:
+
+```bash
+./services/change-adguard-password.sh
+```
+
+Changes only the username/password (same prompts or env vars as above, Enter keeps the current username), keeps the rest of the config and closes every open login.
+
+#### AdGuard **Backups**
 
 ```bash
 ./services/backup-adguard-config.sh
 ```
 
-Copies that live file into the tracked `services/adguard/AdGuardHome.yaml.template`, with the password replaced by an obvious placeholder. Review the diff and `git add`/commit it yourself. Next time you run `generate-adguard-config.sh` (e.g. on a reinstall, or to rotate the password), it rebuilds from this template plus a fresh real password, so nothing you configured is lost.
+Saves a dated copy of the live config to `~/adguard-backups/`, with usernames and passwords `CENSORED`. It also runs on every home server deploy (which stops if the backup fails), and before `--force` or a password change. The last 50 are kept (`ADGUARD_BACKUPS_KEPT` in `.env`).
+
+To restore one, copy it over `services/adguard/conf/AdGuardHome.yaml` with AdGuard stopped, then run `change-adguard-password.sh` to set the password again. Type your username there, since Enter would keep `CENSORED`. Start AdGuard again afterwards, the script only restarts it if it was running.
 
 #### Check if AdGuard working
 
