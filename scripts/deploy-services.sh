@@ -1,18 +1,21 @@
 #!/bin/bash
 # Run on the home server after a checkout of main (by the deploy-services
 # workflow's self-hosted runner). Applies any pinned version bump to the
-# services (adguard/syncthing/jellyfin) compose stack, then reconciles any
-# other compose drift (cap_add, ports, env, etc.) and AdGuard's *.home.arpa
-# rewrites with nginx's conf.d/ templates.
+# services (adguard/syncthing/jellyfin) compose stack after backing up
+# AdGuard's config, then reconciles any other compose drift (cap_add, ports,
+# env, etc.) and AdGuard's *.home.arpa rewrites with nginx's conf.d/ templates.
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 # shellcheck source=scripts/lib/deploy-log.sh
 source "$SCRIPT_DIR/lib/deploy-log.sh"
 start_deploy_log "home server" "$SCRIPT_DIR/../services/.env"
 cd "$SCRIPT_DIR/.." || exit
+status=0
 
-./services/update.sh --yes
-status=$?
+# Before anything changes, so the config is backed up even if an image bump migrates it. No backup, no deploy
+./services/backup-adguard-config.sh || exit 1
+
+./services/update.sh --yes || status=1
 
 docker compose -f services/docker-compose.yml up -d --remove-orphans || status=1
 

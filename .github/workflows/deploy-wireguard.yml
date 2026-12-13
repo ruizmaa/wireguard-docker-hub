@@ -10,6 +10,8 @@ on:
       - docker-compose.yml
       - wireguard.sh
       - scripts/lib/update-images.sh
+      - scripts/lib/deploy-log.sh
+      - scripts/lib/timestamped-files.sh
       - scripts/deploy-wireguard.sh
 
 permissions:
