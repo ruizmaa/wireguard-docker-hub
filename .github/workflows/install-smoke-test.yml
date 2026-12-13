@@ -1081,6 +1081,22 @@ jobs:
           fi
           echo "sync with no live config correctly skips with a warning"
 
+          # --- Path: a password AdGuard's install API rejects (too short) must fail clearly, not write a config ---
+          set +e
+          output=$(ADGUARD_SETUP_USER=admin ADGUARD_SETUP_PASSWORD=short ADGUARD_LAN_IP=192.168.1.10 ADGUARD_VPN_IP=10.13.13.10 ./generate-adguard-config.sh 2>&1)
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ] || ! echo "$output" | grep -qE "AdGuard rejected the admin username/password: [[:alnum:]]"; then
+            echo "expected a password AdGuard rejects to fail with a clear error, got (exit $status):"
+            echo "$output"
+            exit 1
+          fi
+          if [ -f adguard/conf/AdGuardHome.yaml ]; then
+            echo "a password AdGuard rejects must not leave a generated config behind"
+            exit 1
+          fi
+          echo "a password AdGuard rejects correctly fails without writing"
+
           # --- Path: no ADGUARD_LAN_IP override, and this runner isn't on LAN_SUBNET ---
           set +e
           output=$(ADGUARD_SETUP_USER=admin ADGUARD_SETUP_PASSWORD=CI-TESTING-ONLY-NOT-A-REAL-PASSWORD ./generate-adguard-config.sh 2>&1)

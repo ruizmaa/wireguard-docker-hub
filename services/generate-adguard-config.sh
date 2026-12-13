@@ -77,15 +77,10 @@ else
     fi
 fi
 
-# Empty username or password not allowed
+# Empty username or password not allowed (AdGuard itself accepts an empty username)
+# Any other rule is AdGuard's own, its install API below rejects what it doesn't accept
 if [ -z "$admin_user" ] || [ -z "$admin_password" ]; then
     echo "Error: username and password can't be empty."
-    exit 1
-fi
-
-# AdGuard's own install API rejects anything shorter than 8 characters
-if [ "${#admin_password}" -lt 8 ]; then
-    echo "Error: password must be at least 8 characters (AdGuard's own requirement)."
     exit 1
 fi
 
@@ -135,7 +130,9 @@ trap cleanup EXIT
 
 echo -e "${YELLOW}-> Starting a throwaway AdGuard container to generate the config...${NC}"
 # Runs a real AdGuard so its own binary produces the password hash, not a reimplementation
-docker run -d --name "$tmp_name" "$IMAGE" > /dev/null
+docker run -d --name "$tmp_name" -p 127.0.0.1::3000 "$IMAGE" > /dev/null
+# Docker picks a free loopback port for the wizard
+setup_url="http://$(docker port "$tmp_name" 3000/tcp | head -n1)"
 
 # Polling until the container is ready
 ready="false"
@@ -154,10 +151,20 @@ fi
 # Sets the admin account on the throwaway container, via AdGuard's own setup-wizard API
 payload=$(jq -n --arg u "$admin_user" --arg p "$admin_password" \
     '{web: {ip: "0.0.0.0", port: 80}, dns: {ip: "0.0.0.0", port: 53}, username: $u, password: $p}')
-response=$(docker exec "$tmp_name" wget -qO- \
-    --header='Content-Type: application/json' \
-    --post-data="$payload" \
-    http://127.0.0.1:3000/control/install/configure)
+# AdGuard explains a rejection (e.g. a too short password) in the body, --fail-with-body keeps it
+status=0
+response=$(printf '%s' "$payload" | curl -sS --fail-with-body \
+    -H 'Content-Type: application/json' --data @- \
+    "$setup_url/control/install/configure") || status=$?
+# 22: AdGuard answered with an HTTP error
+if [ "$status" -eq 22 ]; then
+    echo -e "${RED}Error: AdGuard rejected the admin username/password: $response${NC}"
+    exit 1
+# Anything else: curl never got an answer, its own error is above
+elif [ "$status" -ne 0 ]; then
+    echo -e "${RED}Error: couldn't reach the throwaway container's setup wizard.${NC}"
+    exit 1
+fi
 
 if [ "$response" != "OK" ]; then
     echo -e "${RED}Error: the throwaway container's install API didn't confirm success (got: $response).${NC}"
