@@ -198,4 +198,3 @@ echo "   Upstream DNS and blocklists (see SERVICES.md) are still set from AdGuar
 if [ -n "$LAN_SUBNET" ]; then
     echo "   DNS for *.home.arpa was set automatically above, for both LAN and VPN clients (nginx is in use)."
 fi
-echo "   Run ./services/backup-adguard-config.sh afterwards to track those changes in git (password redacted automatically)."

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Library shared by fix-home-net.sh and check-network-config-home.sh for reading services/.env. Not meant to be run directly
+# Library shared by fix-home-net.sh, check-network-config-home.sh and timestamped-files.sh for reading .env files. Not meant to be run directly
 # Usage (after sourcing, with ENV_FILE set): read_env KEY [default]
 
 # Reads KEY from $ENV_FILE, stripping a wrapping pair of quotes if present, or $2 if unset/empty

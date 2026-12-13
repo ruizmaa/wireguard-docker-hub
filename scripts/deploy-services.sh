@@ -8,7 +8,7 @@
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 # shellcheck source=scripts/lib/deploy-log.sh
 source "$SCRIPT_DIR/lib/deploy-log.sh"
-start_deploy_log "home server"
+start_deploy_log "home server" "$SCRIPT_DIR/../services/.env"
 cd "$SCRIPT_DIR/.." || exit
 
 ./services/update.sh --yes

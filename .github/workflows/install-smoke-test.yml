@@ -1174,32 +1174,27 @@ jobs:
           fi
           echo "interactive 'y' correctly proceeds and writes the split-horizon rewrites"
 
-          # --- Path: generate -> snapshot -> generate must not accumulate blank lines/empty
-          # entries in user_rules: (regression test: USER_RULES_BLOCK already ends in \n, so a
-          # bare awk `print` on top of it left a trailing blank line that got treated as a
-          # foreign rule on the next regenerate and persisted as a literal `- ''` entry) ---
-          ./backup-adguard-config.sh
-          rm -f adguard/conf/AdGuardHome.yaml
-          ADGUARD_SETUP_USER=admin ADGUARD_SETUP_PASSWORD=CI-TESTING-ONLY-NOT-A-REAL-PASSWORD ADGUARD_LAN_IP=192.168.1.10 ADGUARD_VPN_IP=10.13.13.10 ./generate-adguard-config.sh --force
-
+          # --- Path: the config just generated must have no blank lines/empty entries in user_rules:
+          # (regression test: USER_RULES_BLOCK already ends in \n, so a bare awk `print` on top of
+          # it left a trailing blank line that could persist as a literal `- ''` entry) ---
           block=$(awk '/^user_rules:/{f=1} f && !/^user_rules:/ && /^[^ ]/{exit} f' adguard/conf/AdGuardHome.yaml)
           rule_count=$(echo "$block" | grep -c "^  - ")
           if [ "$rule_count" -ne 32 ]; then
-            echo "expected exactly 32 user_rules entries after a generate -> snapshot -> generate cycle, got $rule_count:"
+            echo "expected exactly 32 user_rules entries in the generated config, got $rule_count:"
             echo "$block"
             exit 1
           fi
           if echo "$block" | grep -qE '^\s*$'; then
-            echo "found a blank line inside user_rules: after a generate -> snapshot -> generate cycle:"
+            echo "found a blank line inside the generated config's user_rules:"
             echo "$block"
             exit 1
           fi
           if echo "$block" | grep -q "^  - ''"; then
-            echo "found a spurious empty user_rules entry after a generate -> snapshot -> generate cycle:"
+            echo "found a spurious empty entry in the generated config's user_rules:"
             echo "$block"
             exit 1
           fi
-          echo "generate -> snapshot -> generate does not accumulate blank lines or empty entries in user_rules:"
+          echo "the generated config has no blank lines or empty entries in user_rules:"
 
           # --- Path: template's password: line format changes, the awk substitution guard must catch it ---
           rm -f adguard/conf/AdGuardHome.yaml
@@ -1243,8 +1238,6 @@ jobs:
 
           # --- Path: nginx not part of this deployment (service block removed) skips rewrites entirely ---
           rm -f adguard/conf/AdGuardHome.yaml
-          # The snapshot path above overwrote this template; restore the pristine one from the repo
-          cp "$REPO_DIR/services/adguard/AdGuardHome.yaml.template" adguard/AdGuardHome.yaml.template
           python3 - <<'PYEOF'
           import re
           with open("docker-compose.yml") as f:
@@ -1452,7 +1445,7 @@ jobs:
           expect_output "$(sudo -E ./update-services-in-adguard.sh 2>&1)" "already in sync"
           echo "update-services-in-adguard.sh correctly syncs added/dropped services and keeps everything else"
 
-      # Real change via the API (not a hand-edited file), so the snapshot below reflects
+      # Real change via the API (not a hand-edited file), so the backup below reflects
       # what an operator actually configuring AdGuard through its web UI would produce.
       - name: Add a real AdGuard config change via its API
         run: |
@@ -1463,26 +1456,44 @@ jobs:
             -H "Content-Type: application/json" \
             -d '{"domain":"ci-smoke-test.home.arpa","answer":"192.168.1.99"}' > /dev/null
 
-      - name: Snapshot AdGuard config and verify the template captured the change
+      - name: Back up AdGuard config and verify the backup captured the change
         working-directory: services
         run: |
-          # Stopped so the live config file isn't being written while we copy it
-          sudo docker compose stop adguard
+          live_before=$(sudo md5sum adguard/conf/AdGuardHome.yaml)
+          git_before=$(git status --porcelain --untracked-files=all)
+          # Under sudo (the live config is 1000:1000, mode 600), with AdGuard running like on a deploy
           sudo ./backup-adguard-config.sh
-          # Restart it: the next step's --force only restarts adguard if it was running when it started
-          sudo docker compose start adguard
-          # The rewrite added via the API earlier must have made it into the template
-          if ! grep -q "ci-smoke-test.home.arpa" adguard/AdGuardHome.yaml.template; then
-            echo "the DNS rewrite added via the API is missing from the snapshotted template"
+
+          # In the runner's own home, not root's, and handed back to it
+          backups=("$HOME"/adguard-backups/*.yaml)
+          backup="${backups[0]}"
+          if [ "${#backups[@]}" -ne 1 ] || [ ! -e "$backup" ]; then
+            echo "expected exactly one backup in $HOME/adguard-backups, got: $(ls -A "$HOME/adguard-backups" 2>&1)"
             exit 1
           fi
-          # And the password line must be the redaction placeholder. Grepping for the raw
-          # password instead would trivially "pass" either way, since AdGuard stores a bcrypt
-          # hash, never the plaintext password, so it can't leak literally either way.
-          if ! grep -q '^    password: "CENSURED: run generate-adguard-config.sh to set a real one"$' adguard/AdGuardHome.yaml.template; then
-            echo "the password wasn't redacted in the snapshotted template"
+          if [ "$(stat -c '%U %a' "$backup")" != "$(id -un) 600" ]; then
+            echo "expected the backup owned by $(id -un) with mode 600, got $(stat -c '%U %a' "$backup")"
             exit 1
           fi
+          # The rewrite added via the API earlier must have made it into the backup
+          if ! grep -q "ci-smoke-test.home.arpa" "$backup"; then
+            echo "the DNS rewrite added via the API is missing from the backup"
+            exit 1
+          fi
+          # Name and password censored. Grepping for the raw password would pass anyway, AdGuard only stores its bcrypt hash
+          users=$(awk '/^users:/{f=1} f && !/^users:/ && /^[^ ]/{exit} f' "$backup")
+          if [ "$users" != $'users:\n  - name: CENSORED\n    password: CENSORED' ]; then
+            echo "expected the only user's name and password censored in the backup, got:"
+            echo "$users"
+            exit 1
+          fi
+          # The live config left untouched, and nothing in the checkout written
+          if [ "$(sudo md5sum adguard/conf/AdGuardHome.yaml)" != "$live_before" ] || [ "$(git status --porcelain --untracked-files=all)" != "$git_before" ]; then
+            echo "the backup changed the live config or the checkout:"
+            git status --porcelain --untracked-files=all
+            exit 1
+          fi
+          echo "backup-adguard-config.sh left a censored copy in the runner's home and touched nothing else"
 
       # A different password than before, so the checks below can tell rotation actually happened
       - name: Regenerate AdGuard from the template with a different password
@@ -1497,7 +1508,7 @@ jobs:
           # No manual "docker compose start adguard" here
           # The checks below rely on the script's own cleanup trap having restarted it
 
-      - name: Verify the rewrite survived the template round-trip and the password rotated
+      - name: Verify the password rotated
         run: |
           # Restarting adguard takes a moment, so wait for it before hitting its API
           for i in $(seq 1 12); do
@@ -1515,17 +1526,10 @@ jobs:
           fi
 
           # And the new one from the regenerate step must
-          new_login=$(curl -s -c /tmp/adg-cookies2.txt -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/control/login \
+          new_login=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/control/login \
             -H "Content-Type: application/json" -d '{"name":"admin","password":"CI-SECOND-PASSWORD-ALSO-NOT-REAL"}')
           if [ "$new_login" != "200" ]; then
             echo "the new password from generate-adguard-config.sh --force doesn't work"
-            exit 1
-          fi
-
-          # The rewrite added via the API, snapshotted into the template, must have come back too
-          rewrites=$(curl -sf -b /tmp/adg-cookies2.txt http://127.0.0.1:8080/control/rewrite/list)
-          if ! echo "$rewrites" | grep -q "ci-smoke-test.home.arpa"; then
-            echo "the DNS rewrite from before the snapshot did not survive the template round-trip"
             exit 1
           fi
 
