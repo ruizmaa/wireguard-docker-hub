@@ -17,7 +17,7 @@ status=$?
 docker compose -f services/docker-compose.yml up -d --remove-orphans || status=1
 
 # Syncs AdGuard's *.home.arpa rewrites with nginx's conf.d/ templates
-./services/sync-adguard-rewrites.sh || status=1
+./services/update-services-in-adguard.sh || status=1
 
 # up -d won't pick up bind-mounted config edits (e.g. homepage's YAML, nginx's templates) on its own
 docker compose -f services/docker-compose.yml restart homepage || status=1

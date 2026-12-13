@@ -1065,18 +1065,18 @@ jobs:
           ENVEOF
           rm -f adguard/conf/AdGuardHome.yaml
 
-          # --- Path: sync-adguard-rewrites.sh with no live config yet must skip with a warning (deploy stays green), not create one ---
+          # --- Path: update-services-in-adguard.sh with no live config yet must skip with a warning (deploy stays green), not create one ---
           set +e
-          output=$(ADGUARD_LAN_IP=192.168.1.10 ADGUARD_VPN_IP=10.13.13.10 ./sync-adguard-rewrites.sh 2>&1)
+          output=$(ADGUARD_LAN_IP=192.168.1.10 ADGUARD_VPN_IP=10.13.13.10 ./update-services-in-adguard.sh 2>&1)
           status=$?
           set -e
           if [ "$status" -ne 0 ] || ! echo "$output" | grep -q "AdGuard isn't set up yet"; then
-            echo "expected sync-adguard-rewrites.sh to skip with a warning and exit 0 with no live config, got (exit $status):"
+            echo "expected update-services-in-adguard.sh to skip with a warning and exit 0 with no live config, got (exit $status):"
             echo "$output"
             exit 1
           fi
           if [ -f adguard/conf/AdGuardHome.yaml ]; then
-            echo "sync-adguard-rewrites.sh must never create the live config itself"
+            echo "update-services-in-adguard.sh must never create the live config itself"
             exit 1
           fi
           echo "sync with no live config correctly skips with a warning"
@@ -1245,14 +1245,14 @@ jobs:
 
           # Same for the sync: nothing to point names at, so a deploy without nginx must still succeed
           before_hash=$(md5sum adguard/conf/AdGuardHome.yaml | cut -d' ' -f1)
-          output=$(./sync-adguard-rewrites.sh 2>&1)
+          output=$(./update-services-in-adguard.sh 2>&1)
           if ! echo "$output" | grep -q "nginx isn't part of this deployment"; then
-            echo "expected sync-adguard-rewrites.sh to skip cleanly without nginx, got:"
+            echo "expected update-services-in-adguard.sh to skip cleanly without nginx, got:"
             echo "$output"
             exit 1
           fi
           if [ "$(md5sum adguard/conf/AdGuardHome.yaml | cut -d' ' -f1)" != "$before_hash" ]; then
-            echo "sync-adguard-rewrites.sh changed the live config even though nginx isn't deployed"
+            echo "update-services-in-adguard.sh changed the live config even though nginx isn't deployed"
             exit 1
           fi
           echo "no-nginx path correctly skips the sync too"
@@ -1262,7 +1262,7 @@ jobs:
 
       # Against the real running stack: a conf.d/ template added or dropped must reach AdGuard's live
       # config, keeping every UI-made rule as-is, and an already-in-sync run must not touch AdGuard at all.
-      - name: Verify sync-adguard-rewrites.sh syncs added/dropped services into the live config
+      - name: Verify update-services-in-adguard.sh syncs added/dropped services into the live config
         working-directory: services
         run: |
           export ADGUARD_LAN_IP=192.168.1.10
@@ -1324,7 +1324,7 @@ jobs:
           # --- Path: already in sync (right after generate), AdGuard must be left completely alone ---
           hash_before=$(live_hash)
           start_before=$(started_at)
-          output=$(sudo -E ./sync-adguard-rewrites.sh 2>&1)
+          output=$(sudo -E ./update-services-in-adguard.sh 2>&1)
           echo "$output"
           expect_output "$output" "already in sync"
           if grep -qF "look like old nginx ones" <<<"$output"; then
@@ -1337,8 +1337,8 @@ jobs:
           fi
 
           # --- Path: any flag is a typo, must fail before doing anything ---
-          if sudo -E ./sync-adguard-rewrites.sh --force; then
-            echo "expected sync-adguard-rewrites.sh to reject a flag, but it exited 0"
+          if sudo -E ./update-services-in-adguard.sh --force; then
+            echo "expected update-services-in-adguard.sh to reject a flag, but it exited 0"
             exit 1
           fi
 
@@ -1363,7 +1363,7 @@ jobs:
 
           mode_before=$(sudo stat -c '%u:%g %a' "$LIVE")
           start_before=$(started_at)
-          output=$(sudo -E ./sync-adguard-rewrites.sh 2>&1)
+          output=$(sudo -E ./update-services-in-adguard.sh 2>&1)
           echo "$output"
           expect_output "$output" "+ ci-added.home.arpa  lan -> 192.168.1.10 (new)"
           expect_output "$output" "+ ci-added.home.arpa  vpn -> 10.13.13.10 (new)"
@@ -1407,11 +1407,11 @@ jobs:
           fi
 
           # --- Path: run again right away, nothing left to do ---
-          expect_output "$(sudo -E ./sync-adguard-rewrites.sh 2>&1)" "already in sync"
+          expect_output "$(sudo -E ./update-services-in-adguard.sh 2>&1)" "already in sync"
 
           # --- Path: the service's template dropped again, its rules must go too ---
           rm nginx/templates/conf.d/ci-added.conf.template
-          output=$(sudo -E ./sync-adguard-rewrites.sh 2>&1)
+          output=$(sudo -E ./update-services-in-adguard.sh 2>&1)
           echo "$output"
           expect_output "$output" "- ||ci-added.home.arpa^"
           adguard_login
@@ -1428,8 +1428,8 @@ jobs:
           # Put the rules back as generate left them, so the steps below see the same state as before
           adguard_set_rules "$original_rules"
           wait_for_live absent "ci custom comment"
-          expect_output "$(sudo -E ./sync-adguard-rewrites.sh 2>&1)" "already in sync"
-          echo "sync-adguard-rewrites.sh correctly syncs added/dropped services and keeps everything else"
+          expect_output "$(sudo -E ./update-services-in-adguard.sh 2>&1)" "already in sync"
+          echo "update-services-in-adguard.sh correctly syncs added/dropped services and keeps everything else"
 
       # Real change via the API (not a hand-edited file), so the snapshot below reflects
       # what an operator actually configuring AdGuard through its web UI would produce.

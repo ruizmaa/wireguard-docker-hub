@@ -1,7 +1,7 @@
 #!/bin/bash
 # Syncs only the *.home.arpa rewrites in the live AdGuardHome.yaml with nginx's conf.d/ templates, keeping everything else.
 # No flags or prompts, so deploy-services.sh can run it unattended.
-# Usage: ./services/sync-adguard-rewrites.sh
+# Usage: ./services/update-services-in-adguard.sh
 set -eo pipefail
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
@@ -20,7 +20,7 @@ LIVE_FILE="$LIVE_DIR/AdGuardHome.yaml"
 
 # No options on purpose, a typo'd flag must fail, not silently run
 if [ "$#" -ne 0 ]; then
-    echo -e "${RED}Error: sync-adguard-rewrites.sh takes no arguments (got: $*).${NC}"
+    echo -e "${RED}Error: update-services-in-adguard.sh takes no arguments (got: $*).${NC}"
     exit 1
 fi
 

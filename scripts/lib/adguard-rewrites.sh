@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared *.home.arpa rewrite logic for generate-adguard-config.sh and sync-adguard-rewrites.sh. Not meant to be run directly.
+# Shared *.home.arpa rewrite logic for generate-adguard-config.sh and update-services-in-adguard.sh. Not meant to be run directly.
 # Usage: source this file (after colors.sh, uses $YELLOW/$RED/$NC), call load_rewrite_subnets, load_service_hosts and
 # detect_rewrite_ips, then the functions below.
 

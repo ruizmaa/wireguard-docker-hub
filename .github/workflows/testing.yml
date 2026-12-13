@@ -285,14 +285,14 @@ jobs:
           echo "adguard-rewrites.sh rebuilds only nginx's rules and keeps the rest byte for byte"
 
       # The deploy's path: run as the config's owner, not root (the smoke test can only run it with sudo)
-      - name: Verify sync-adguard-rewrites.sh as a non-root user, with docker mocked
+      - name: Verify update-services-in-adguard.sh as a non-root user, with docker mocked
         run: |
           export ADGUARD_LAN_IP=192.168.1.10 ADGUARD_VPN_IP=10.13.13.10
           # A copy, so the live config it writes never lands in the checkout
           work=$(mktemp -d)
           trap 'sudo rm -rf "$work"' EXIT
           cp -r scripts services "$work/"
-          SYNC="$work/services/sync-adguard-rewrites.sh"
+          SYNC="$work/services/update-services-in-adguard.sh"
           LIVE="$work/services/adguard/conf/AdGuardHome.yaml"
           mkdir -p "$(dirname "$LIVE")"
 
@@ -377,7 +377,7 @@ jobs:
             echo "expected a config owned by another user to be refused before stopping AdGuard, got exit $status"
             exit 1
           fi
-          echo "sync-adguard-rewrites.sh works as a non-root user"
+          echo "update-services-in-adguard.sh works as a non-root user"
 
       - name: Verify deploy-log.sh keeps the output private and passes the exit code through
         run: |
