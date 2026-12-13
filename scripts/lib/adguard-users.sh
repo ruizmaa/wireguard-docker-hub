@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared AdGuard `users:` block helpers, used by generate-adguard-config.sh.
+# Shared AdGuard `users:` block helpers, used by change-adguard-password.sh.
 # Not meant to be run directly.
 # Usage: source this file, then call the functions below.
 

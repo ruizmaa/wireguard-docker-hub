@@ -1033,7 +1033,7 @@ jobs:
 
       # Runs against an isolated copy in /tmp so none of these paths touch the real
       # stack or state relied on by the steps before/after this one.
-      - name: Verify generate-adguard-config.sh's other DNS-rewrite paths
+      - name: Verify the AdGuard scripts' edge cases
         working-directory: services
         run: |
           ORIG_DIR="$PWD"
@@ -1260,6 +1260,43 @@ jobs:
             exit 1
           fi
           echo "no-nginx path correctly skips the sync too"
+
+          # --- Path: change-adguard-password.sh with two users must fail and change nothing ---
+          awk '{ print } /^    password:/ && !done { print "  - name: second"; print "    password: $2a$10$notarealhash"; done = 1 }' \
+            adguard/conf/AdGuardHome.yaml > /tmp/two-users.yaml
+          cat /tmp/two-users.yaml > adguard/conf/AdGuardHome.yaml
+          before_hash=$(md5sum adguard/conf/AdGuardHome.yaml)
+          set +e
+          output=$(ADGUARD_SETUP_USER=admin ADGUARD_SETUP_PASSWORD=CI-TESTING-ONLY-NOT-A-REAL-PASSWORD ./change-adguard-password.sh 2>&1)
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ] || ! echo "$output" | grep -q "has 2 users"; then
+            echo "expected change-adguard-password.sh to refuse a config with 2 users, got (exit $status):"
+            echo "$output"
+            exit 1
+          fi
+          if [ "$(md5sum adguard/conf/AdGuardHome.yaml)" != "$before_hash" ]; then
+            echo "change-adguard-password.sh changed a config with 2 users"
+            exit 1
+          fi
+          echo "change-adguard-password.sh correctly refuses a config with more than one user"
+
+          # --- Path: change-adguard-password.sh with no config must point to generate, not create one ---
+          rm -f adguard/conf/AdGuardHome.yaml
+          set +e
+          output=$(ADGUARD_SETUP_USER=admin ADGUARD_SETUP_PASSWORD=CI-TESTING-ONLY-NOT-A-REAL-PASSWORD ./change-adguard-password.sh 2>&1)
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ] || ! echo "$output" | grep -q "Run generate-adguard-config.sh instead"; then
+            echo "expected change-adguard-password.sh to fail without a config and point to generate, got (exit $status):"
+            echo "$output"
+            exit 1
+          fi
+          if [ -f adguard/conf/AdGuardHome.yaml ]; then
+            echo "change-adguard-password.sh must never create the config itself"
+            exit 1
+          fi
+          echo "change-adguard-password.sh without a config correctly points to generate"
 
           cd "$ORIG_DIR"
           rm -rf "$TESTDIR" /tmp/adguard-rewrite-paths-data
@@ -1611,6 +1648,84 @@ jobs:
             exit 1
           fi
           echo "a failed --force regenerate restarts adguard and leaves its live config untouched"
+
+      # Against the running stack: only the users: block may change, a change made through the API must survive
+      - name: Verify change-adguard-password.sh changes only the password and keeps the rest
+        working-directory: services
+        run: |
+          adguard_login() {
+            curl -s -o /dev/null -w '%{http_code}' -c "${3:-/dev/null}" -X POST http://127.0.0.1:8080/control/login \
+              -H "Content-Type: application/json" -d "$(jq -n --arg n "$1" --arg p "$2" '{name: $n, password: $p}')"
+          }
+          wait_for_adguard() {
+            for i in $(seq 1 12); do
+              curl -sf -o /dev/null http://127.0.0.1:8080/ && return 0
+              echo "adguard not back up yet (attempt $i/12), retrying in 5s..."
+              sleep 5
+            done
+            echo "adguard never came back up after change-adguard-password.sh"
+            exit 1
+          }
+          without_users() { sudo awk '/^users:/{f=1;next} f && /^[^ ]/{f=0} !f' adguard/conf/AdGuardHome.yaml; }
+
+          # A change through the API and an open session, both from before the password change
+          if [ "$(adguard_login admin CI-SECOND-PASSWORD-ALSO-NOT-REAL /tmp/adg-cookies-pw.txt)" != "200" ]; then
+            echo "couldn't log in before changing the password"
+            exit 1
+          fi
+          curl -sf -b /tmp/adg-cookies-pw.txt -X POST http://127.0.0.1:8080/control/rewrite/add \
+            -H "Content-Type: application/json" -d '{"domain":"ci-password-test.home.arpa","answer":"192.168.1.98"}' > /dev/null
+          rest_before=$(without_users)
+          owner_before=$(sudo stat -c '%u:%g %a' adguard/conf/AdGuardHome.yaml)
+          backups_before=$(ls "$HOME"/adguard-backups)
+
+          # Interactive, Enter keeps the username
+          printf '\nCI-FOURTH-PASSWORD-ALSO-NOT-REAL\nCI-FOURTH-PASSWORD-ALSO-NOT-REAL\n' | sudo ./change-adguard-password.sh
+          wait_for_adguard
+
+          if [ "$(without_users)" != "$rest_before" ]; then
+            echo "change-adguard-password.sh changed more than the users: block:"
+            diff <(echo "$rest_before") <(without_users) || true
+            exit 1
+          fi
+          if ! without_users | grep -q "ci-password-test.home.arpa"; then
+            echo "the rewrite added through the API is gone"
+            exit 1
+          fi
+          if [ "$(sudo stat -c '%u:%g %a' adguard/conf/AdGuardHome.yaml)" != "$owner_before" ]; then
+            echo "expected the config's owner and mode to stay $owner_before, got $(sudo stat -c '%u:%g %a' adguard/conf/AdGuardHome.yaml)"
+            exit 1
+          fi
+          if [ "$(ls "$HOME"/adguard-backups)" = "$backups_before" ]; then
+            echo "expected change-adguard-password.sh to back up the config first"
+            exit 1
+          fi
+          if [ "$(adguard_login admin CI-SECOND-PASSWORD-ALSO-NOT-REAL)" = "200" ]; then
+            echo "the old password still works"
+            exit 1
+          fi
+          if [ "$(adguard_login admin CI-FOURTH-PASSWORD-ALSO-NOT-REAL)" != "200" ]; then
+            echo "the new password doesn't work for the kept username"
+            exit 1
+          fi
+          if [ "$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/adg-cookies-pw.txt http://127.0.0.1:8080/control/status)" = "200" ]; then
+            echo "the session opened before the password change still works -- sessions.db wasn't deleted"
+            exit 1
+          fi
+          echo "the password changed, the username and everything else kept, old sessions closed"
+
+          # Non-interactive, with a new username
+          ADGUARD_SETUP_USER=ci-renamed ADGUARD_SETUP_PASSWORD=CI-FIFTH-PASSWORD-ALSO-NOT-REAL sudo -E ./change-adguard-password.sh
+          wait_for_adguard
+          if [ "$(adguard_login ci-renamed CI-FIFTH-PASSWORD-ALSO-NOT-REAL)" != "200" ] || [ "$(adguard_login admin CI-FIFTH-PASSWORD-ALSO-NOT-REAL)" = "200" ]; then
+            echo "expected only the new username to log in with the new password"
+            exit 1
+          fi
+          if [ "$(without_users)" != "$rest_before" ]; then
+            echo "renaming the user changed more than the users: block"
+            exit 1
+          fi
+          echo "a new username replaces the old one, everything else kept"
 
       # No compose healthcheck for jellyfin, its /health is unreliable during startup migrations
       # See: https://jellyfin.org/docs/general/post-install/networking/advanced/monitoring/

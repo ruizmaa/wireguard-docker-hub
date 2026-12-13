@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared throwaway AdGuard setup wizard for generate-adguard-config.sh. Not meant to be run directly.
+# Shared throwaway AdGuard setup wizard for generate-adguard-config.sh and change-adguard-password.sh. Not meant to be run directly.
 # Usage: source this file (after colors.sh, uses $YELLOW/$RED/$NC), then: config=$(run_adguard_wizard <image> <user> <password>)
 
 # Unique per PID, so two runs at once don't collide. Also removed by the caller's cleanup, in case it's interrupted
