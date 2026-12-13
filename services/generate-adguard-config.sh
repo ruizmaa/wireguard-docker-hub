@@ -17,6 +17,8 @@ source "$SCRIPT_DIR/../scripts/lib/adguard-users.sh"
 source "$SCRIPT_DIR/../scripts/lib/restart-guard.sh"
 # shellcheck source=scripts/lib/adguard-rewrites.sh
 source "$SCRIPT_DIR/../scripts/lib/adguard-rewrites.sh"
+# shellcheck source=scripts/lib/adguard-wizard.sh
+source "$SCRIPT_DIR/../scripts/lib/adguard-wizard.sh"
 
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.yml"
 
@@ -118,58 +120,16 @@ if [ -n "$LAN_SUBNET" ]; then
 fi
 
 # GENERATE CONFIG VIA THROWAWAY CONTAINER
-# Unique per PID, so two runs at once don't collide on the container name
-tmp_name="adguard-config-gen-$$"
-# Runs on every exit path. Removes the throwaway container, and restarts adguard if this script stopped it
+# Runs on every exit path. Removes the throwaway container if interrupted, and restarts adguard if this script stopped it
 cleanup() {
-    docker rm -f "$tmp_name" > /dev/null 2>&1 || true
+    docker rm -f "$ADGUARD_WIZARD_CONTAINER" > /dev/null 2>&1 || true
     # AdGuard left down means no DNS on the LAN: fail even if the config was generated
     restart_service_if_was_running "$COMPOSE_FILE" adguard "$ADGUARD_WAS_RUNNING" || exit 1
 }
 trap cleanup EXIT
 
-echo -e "${YELLOW}-> Starting a throwaway AdGuard container to generate the config...${NC}"
-# Runs a real AdGuard so its own binary produces the password hash, not a reimplementation
-docker run -d --name "$tmp_name" -p 127.0.0.1::3000 "$IMAGE" > /dev/null
-# Docker picks a free loopback port for the wizard
-setup_url="http://$(docker port "$tmp_name" 3000/tcp | head -n1)"
-
-# Polling until the container is ready
-ready="false"
-for _ in $(seq 1 12); do
-    if docker exec "$tmp_name" wget -qO /dev/null http://127.0.0.1:3000/ 2>/dev/null; then
-        ready="true"
-        break
-    fi
-    sleep 1
-done
-if [ "$ready" != "true" ]; then
-    echo -e "${RED}Error: the throwaway container never became ready.${NC}"
-    exit 1
-fi
-
-# Sets the admin account on the throwaway container, via AdGuard's own setup-wizard API
-payload=$(jq -n --arg u "$admin_user" --arg p "$admin_password" \
-    '{web: {ip: "0.0.0.0", port: 80}, dns: {ip: "0.0.0.0", port: 53}, username: $u, password: $p}')
-# AdGuard explains a rejection (e.g. a too short password) in the body, --fail-with-body keeps it
-status=0
-response=$(printf '%s' "$payload" | curl -sS --fail-with-body \
-    -H 'Content-Type: application/json' --data @- \
-    "$setup_url/control/install/configure") || status=$?
-# 22: AdGuard answered with an HTTP error
-if [ "$status" -eq 22 ]; then
-    echo -e "${RED}Error: AdGuard rejected the admin username/password: $response${NC}"
-    exit 1
-# Anything else: curl never got an answer, its own error is above
-elif [ "$status" -ne 0 ]; then
-    echo -e "${RED}Error: couldn't reach the throwaway container's setup wizard.${NC}"
-    exit 1
-fi
-
-if [ "$response" != "OK" ]; then
-    echo -e "${RED}Error: the throwaway container's install API didn't confirm success (got: $response).${NC}"
-    exit 1
-fi
+# A real AdGuard writes the password hash, not a reimplementation. Its errors are already printed
+wizard_config=$(run_adguard_wizard "$IMAGE" "$admin_user" "$admin_password")
 
 # The real adguard container only reads its config at startup
 # It must be stopped for a regenerate to take effect
@@ -181,13 +141,13 @@ fi
 # Create the confing and working (blocklists/query/log/stats) directories with your user
 mkdir -p "$OUT_DIR" "$WORK_DIR"
 
-# Read back the users block AdGuard itself wrote (with the real password hash)
-users_live=$(docker exec "$tmp_name" cat /opt/adguardhome/conf/AdGuardHome.yaml | users_block)
+# The users block AdGuard itself wrote (with the real password hash)
+users_live=$(printf '%s\n' "$wizard_config" | users_block)
 if [ -z "$users_live" ]; then
-    echo -e "${RED}Error: couldn't read the users: block back from the throwaway container.${NC}"
+    echo -e "${RED}Error: couldn't find the users: block in the throwaway container's config.${NC}"
     exit 1
 fi
-# These 2 lines are all we need, the throwaway container itself is discarded on exit
+# These 2 lines are all we need from it
 name_line=$(printf '%s\n' "$users_live" | grep '^  - name:')
 password_line=$(printf '%s\n' "$users_live" | grep '^    password:')
 

@@ -1095,7 +1095,12 @@ jobs:
             echo "a password AdGuard rejects must not leave a generated config behind"
             exit 1
           fi
-          echo "a password AdGuard rejects correctly fails without writing"
+          # The wizard's own cleanup, on a failure inside it
+          if [ -n "$(docker ps -aq --filter name=adguard-wizard-)" ]; then
+            echo "a failed wizard left its throwaway container behind: $(docker ps -a --filter name=adguard-wizard- --format '{{.Names}}')"
+            exit 1
+          fi
+          echo "a password AdGuard rejects correctly fails without writing or leaving its throwaway container"
 
           # --- Path: no ADGUARD_LAN_IP override, and this runner isn't on LAN_SUBNET ---
           set +e
