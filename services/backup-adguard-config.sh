@@ -49,9 +49,8 @@ new_file=$(mktemp "$BACKUP_DIR/.new.XXXXXX")
 # Every name/password in the users: block censored, the rest copied as-is
 awk '
 /^users:/ { f = 1 }
-f && !/^users:/ && /^[^ ]/ { f = 0 }
-f && /^  - name:/ { print "  - name: CENSORED"; next }
-f && /^    password:/ { print "    password: CENSORED"; next }
+f && !/^users:/ && /^[^ -]/ { f = 0 }
+f && /^[ -]*(name|password):/ { sub(/:.*/, ": CENSORED") }
 { print }
 ' "$LIVE_FILE" > "$new_file"
 
