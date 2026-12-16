@@ -68,7 +68,7 @@ fi
 # Empty username or password not allowed (AdGuard itself accepts an empty username)
 # Any other rule is AdGuard's own, its install API below rejects what it doesn't accept
 if [ -z "$admin_user" ] || [ -z "$admin_password" ]; then
-    echo "Error: username and password can't be empty."
+    echo -e "${RED}Error: username and password can't be empty.${NC}"
     exit 1
 fi
 
@@ -102,23 +102,14 @@ mkdir -p "$OUT_DIR" "$WORK_DIR"
 OUT_TMP=$(mktemp "$OUT_FILE.XXXXXX")
 printf '%s\n' "$wizard_config" > "$OUT_TMP"
 
-# Only with nginx: its *.home.arpa rules added to the wizard's file, once you confirm them
+# Only with nginx: its *.home.arpa rules added to the wizard's file
 if [ -n "$LAN_SUBNET" ]; then
     # The wizard's user_rules: (empty) with nginx's rules added
     compute_user_rules "$OUT_TMP" || exit 1
 
-    # Shows every nginx rule before writing anything
+    # Shows every nginx rule being added
     echo "DNS rewrites for *.home.arpa (managed by nginx, split by zone):"
     printf '%s\n' "${REWRITE_REPORT[@]}"
-
-    # Ask for confirmation unless running non-interactively (CI sets both env vars)
-    if [ -z "$ADGUARD_SETUP_USER" ] || [ -z "$ADGUARD_SETUP_PASSWORD" ]; then
-        read -r -p "Apply these DNS rewrites? [y/N] " confirm_rewrites
-        if [ "$confirm_rewrites" != "y" ] && [ "$confirm_rewrites" != "Y" ]; then
-            echo "Aborted, nothing changed."
-            exit 1
-        fi
-    fi
 
     # Swaps the user_rules: block for the one computed above
     if ! printf '%s\n' "$wizard_config" | USER_RULES_BLOCK="$USER_RULES_BLOCK" awk "$USER_RULES_SUBST_AWK"'{ print }' > "$OUT_TMP"; then

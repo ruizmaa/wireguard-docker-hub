@@ -1142,37 +1142,17 @@ jobs:
           fi
           echo "autodetection without ADGUARD_VPN_IP correctly fails with a clear error"
 
-          # --- Path: interactive confirmation, answering "n", must abort without writing anything ---
-          set +e
-          output=$(printf 'admin\nCI-TESTING-ONLY-NOT-A-REAL-PASSWORD\nCI-TESTING-ONLY-NOT-A-REAL-PASSWORD\nn\n' | ADGUARD_LAN_IP=192.168.1.10 ADGUARD_VPN_IP=10.13.13.10 ./generate-adguard-config.sh 2>&1)
-          status=$?
-          set -e
-          if [ "$status" -eq 0 ]; then
-            echo "expected answering 'n' to abort, but it exited 0"
-            exit 1
-          fi
-          if ! echo "$output" | grep -q "Aborted, nothing changed."; then
-            echo "expected the abort message, got:"
-            echo "$output"
-            exit 1
-          fi
-          if [ -f adguard/conf/AdGuardHome.yaml ]; then
-            echo "answering 'n' must not leave a generated config behind"
-            exit 1
-          fi
-          echo "interactive 'n' correctly aborts without writing"
-
-          # --- Path: interactive confirmation, answering "y", must proceed and write the file ---
-          printf 'admin\nCI-TESTING-ONLY-NOT-A-REAL-PASSWORD\nCI-TESTING-ONLY-NOT-A-REAL-PASSWORD\ny\n' | ADGUARD_LAN_IP=192.168.1.10 ADGUARD_VPN_IP=10.13.13.10 ./generate-adguard-config.sh
+          # --- Path: interactive (username, password twice), no confirmation asked, writes the file ---
+          printf 'admin\nCI-TESTING-ONLY-NOT-A-REAL-PASSWORD\nCI-TESTING-ONLY-NOT-A-REAL-PASSWORD\n' | ADGUARD_LAN_IP=192.168.1.10 ADGUARD_VPN_IP=10.13.13.10 ./generate-adguard-config.sh
           if ! grep -q "dnsrewrite=NOERROR;A;192.168.1.10,client=192.168.1.0/24" adguard/conf/AdGuardHome.yaml; then
-            echo "expected the LAN-zone rewrites to be written after answering 'y'"
+            echo "expected the LAN-zone rewrites to be written by an interactive run"
             exit 1
           fi
           if ! grep -q "dnsrewrite=NOERROR;A;10.13.13.10,client=10.13.13.0/24" adguard/conf/AdGuardHome.yaml; then
-            echo "expected the VPN-zone rewrites to be written after answering 'y'"
+            echo "expected the VPN-zone rewrites to be written by an interactive run"
             exit 1
           fi
-          echo "interactive 'y' correctly proceeds and writes the split-horizon rewrites"
+          echo "an interactive run writes the split-horizon rewrites correctly"
 
           # --- Path: the config just generated must have no blank lines/empty entries in user_rules:
           # (regression test: USER_RULES_BLOCK already ends in \n, so a bare awk `print` on top of
