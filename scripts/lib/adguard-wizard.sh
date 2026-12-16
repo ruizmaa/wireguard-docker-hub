@@ -38,8 +38,8 @@ run_adguard_wizard() (
     fi
 
     # Sets the admin account, via AdGuard's own setup-wizard API
-    if ! payload=$(jq -n --arg u "$user" --arg p "$password" \
-        '{web: {ip: "0.0.0.0", port: 80}, dns: {ip: "0.0.0.0", port: 53}, username: $u, password: $p}'); then
+    if ! payload=$(PASSWORD="$password" jq -n --arg u "$user" \
+        '{web: {ip: "0.0.0.0", port: 80}, dns: {ip: "0.0.0.0", port: 53}, username: $u, password: env.PASSWORD}'); then
         echo -e "${RED}Error: couldn't build the setup wizard's request.${NC}" >&2
         exit 1
     fi
