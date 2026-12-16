@@ -342,7 +342,7 @@ services:
 
   glances:
     container_name: glances
-    image: nicolargo/glances:4.5.10
+    image: nicolargo/glances:5.0.1
     restart: unless-stopped
     # No pid: host, no docker.sock: CPU/RAM/disk/network already work without them (see SERVICES.md)
     ports:
