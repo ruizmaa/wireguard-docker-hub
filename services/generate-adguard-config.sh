@@ -82,13 +82,12 @@ if [ -n "$LAN_SUBNET" ]; then
 fi
 
 # Runs on every exit path: removes the throwaway container and a half-written file, restarts adguard if this script stopped it
-ADGUARD_WAS_RUNNING="false"
 OUT_TMP=""
 cleanup() {
     docker rm -f "$ADGUARD_WIZARD_CONTAINER" > /dev/null 2>&1 || true
     [ -z "$OUT_TMP" ] || rm -f "$OUT_TMP"
     # AdGuard left down means no DNS on the LAN: fail even if the config was generated
-    restart_service_if_was_running "$COMPOSE_FILE" adguard "$ADGUARD_WAS_RUNNING" || exit 1
+    restart_service_if_was_running "$COMPOSE_FILE" adguard || exit 1
 }
 trap cleanup EXIT
 
@@ -124,7 +123,7 @@ chown "${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}" "$OUT_TMP"
 
 # AdGuard is stopped and its logins closed first
 # AdGuard rewrites its own config while running, and only reads it at startup
-ADGUARD_WAS_RUNNING=$(stop_service_if_running "$COMPOSE_FILE" adguard "new config")
+stop_service_if_running "$COMPOSE_FILE" adguard "new config"
 # Once stopped, so the backup is exactly the file replaced. No backup means nothing changes
 if [ -f "$OUT_FILE" ] && ! "$SCRIPT_DIR/backup-adguard-config.sh"; then
     echo -e "${RED}Error: couldn't back up $OUT_FILE, nothing changed.${NC}"

@@ -11,6 +11,8 @@ run_adguard_wizard() (
     local image="$1" user="$2" password="$3" port ready payload response status config
     # Removed on every exit path, as soon as the wizard is done
     trap 'docker rm -f "$ADGUARD_WIZARD_CONTAINER" > /dev/null 2>&1' EXIT
+    # An SSH drop would kill this before the container is removed
+    trap '' HUP
 
     echo -e "${YELLOW}-> Starting a throwaway AdGuard container to run its setup wizard...${NC}" >&2
     # Wizard published on loopback only, Docker picks a free port

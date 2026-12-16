@@ -88,13 +88,12 @@ if [ -z "$new_password" ]; then
 fi
 
 # Runs on every exit path: removes the throwaway container and a half-written file, restarts adguard if this script stopped it
-ADGUARD_WAS_RUNNING="false"
 OUT_TMP=""
 cleanup() {
     docker rm -f "$ADGUARD_WIZARD_CONTAINER" > /dev/null 2>&1 || true
     [ -z "$OUT_TMP" ] || rm -f "$OUT_TMP"
     # AdGuard left down means no DNS on the LAN: fail even if the password was changed
-    restart_service_if_was_running "$COMPOSE_FILE" adguard "$ADGUARD_WAS_RUNNING" || exit 1
+    restart_service_if_was_running "$COMPOSE_FILE" adguard || exit 1
 }
 trap cleanup EXIT
 
@@ -113,7 +112,7 @@ if [ -z "$password_line" ] || [ -z "$name_line" ]; then
 fi
 
 # AdGuard rewrites its own config while running, and only reads it at startup
-ADGUARD_WAS_RUNNING=$(stop_service_if_running "$COMPOSE_FILE" adguard "new password")
+stop_service_if_running "$COMPOSE_FILE" adguard "new password"
 
 # Once stopped, so the backup is exactly the file replaced. No backup means nothing changes
 if ! "$SCRIPT_DIR/backup-adguard-config.sh"; then
@@ -160,6 +159,6 @@ OUT_TMP=""
 # AdGuard itself is restarted by the cleanup trap, if it was running
 echo -e "${GREEN}-> Changed the AdGuard admin password in $LIVE_FILE, every open login was closed.${NC}"
 # Already stopped beforehand: not restarted, the new password works from its next start
-if [ "$ADGUARD_WAS_RUNNING" != "true" ]; then
+if [ "$SERVICE_WAS_RUNNING" != "true" ]; then
     echo "   AdGuard wasn't running, the new password works once it starts."
 fi
