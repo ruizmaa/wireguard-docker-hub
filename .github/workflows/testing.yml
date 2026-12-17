@@ -609,6 +609,22 @@ jobs:
           done
           echo "restart-guard.sh restarts the service even if the script is interrupted"
 
+      - name: Verify update.sh waits for an answer for each service
+        run: |
+          # Two services with a newer version, no real docker
+          docker() {
+            case "$*" in
+              *config*) echo '{"services":{"one":{"image":"one:2"},"two":{"image":"two:2"}}}' ;;
+              inspect*) echo old:1 ;;
+            esac
+          }
+          export -f docker
+          output=$(printf 'n\ny\n' | ./services/update.sh)
+          if [[ "$output" == *"one updated"* || "$output" != *"two updated"* ]]; then
+            echo "expected only two updated, got: $output"
+            exit 1
+          fi
+
       - name: ShellCheck
         run: find . -name "*.sh" -not -path "./.git/*" -print0 | xargs -0 shellcheck -x
 
