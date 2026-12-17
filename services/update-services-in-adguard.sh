@@ -1,7 +1,7 @@
 #!/bin/bash
 # Syncs only the *.home.arpa rewrites in the live AdGuardHome.yaml with nginx's conf.d/ templates, keeping everything else.
 # No flags or prompts, so deploy-services.sh can run it unattended.
-# Usage: ./services/sync-adguard-rewrites.sh
+# Usage: ./services/update-services-in-adguard.sh
 set -eo pipefail
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
@@ -20,7 +20,7 @@ LIVE_FILE="$LIVE_DIR/AdGuardHome.yaml"
 
 # No options on purpose, a typo'd flag must fail, not silently run
 if [ "$#" -ne 0 ]; then
-    echo -e "${RED}Error: sync-adguard-rewrites.sh takes no arguments (got: $*).${NC}"
+    echo -e "${RED}Error: update-services-in-adguard.sh takes no arguments (got: $*).${NC}"
     exit 1
 fi
 
@@ -77,17 +77,16 @@ echo "DNS rewrite changes for *.home.arpa (managed by nginx, split by zone):"
 printf '%s\n' "${REWRITE_CHANGES[@]}"
 
 # Runs on every exit path: drops a half-written temp file, restarts adguard if this script stopped it
-ADGUARD_WAS_RUNNING="false"
 OUT_TMP=""
 cleanup() {
     [ -n "$OUT_TMP" ] && rm -f "$OUT_TMP"
     # AdGuard left down means no DNS on the LAN: fail so the deploy doesn't show green
-    restart_service_if_was_running "$COMPOSE_FILE" adguard "$ADGUARD_WAS_RUNNING" || exit 1
+    restart_service_if_was_running "$COMPOSE_FILE" adguard || exit 1
 }
 trap cleanup EXIT
 
 # AdGuard rewrites its own config while running, and only reads it at startup
-ADGUARD_WAS_RUNNING=$(stop_service_if_running "$COMPOSE_FILE" adguard "DNS rewrite update")
+stop_service_if_running "$COMPOSE_FILE" adguard "DNS rewrite update"
 
 # Recomputed now it's stopped, so a UI change saved since the read above isn't lost
 compute_user_rules "$LIVE_FILE" || exit 1
@@ -108,6 +107,6 @@ OUT_TMP=""
 # AdGuard itself is restarted by the cleanup trap, if it was running
 echo -e "${GREEN}-> Synced the *.home.arpa rewrites into $LIVE_FILE.${NC}"
 # Already stopped beforehand: not restarted, the new rules wait for its next start
-if [ "$ADGUARD_WAS_RUNNING" != "true" ]; then
+if [ "$SERVICE_WAS_RUNNING" != "true" ]; then
     echo "   AdGuard wasn't running, it picks them up next time it starts."
 fi

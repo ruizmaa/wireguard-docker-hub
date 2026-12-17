@@ -9,7 +9,10 @@ on:
     paths:
       - services/**
       - scripts/lib/update-images.sh
+      - scripts/lib/deploy-log.sh
+      - scripts/lib/timestamped-files.sh
       - scripts/lib/adguard-rewrites.sh
+      - scripts/lib/restart-guard.sh
       - scripts/deploy-services.sh
 
 permissions:
