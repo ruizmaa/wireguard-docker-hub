@@ -54,9 +54,9 @@ f && /^[ -]*(name|password):/ { sub(/:.*/, ": CENSORED") }
 { print }
 ' "$LIVE_FILE" > "$new_file"
 
-# Newest backup, if any (names sort by date)
+# Newest backup, if any (names sort by date). Only dated names, a copy you named by hand isn't one
 newest=""
-backups=("$BACKUP_DIR"/*.yaml)
+backups=("$BACKUP_DIR"/????-??-??_??-??-??.yaml)
 [ -e "${backups[-1]}" ] && newest="${backups[-1]}"
 name=$(new_timestamped_name "$BACKUP_DIR" yaml)
 

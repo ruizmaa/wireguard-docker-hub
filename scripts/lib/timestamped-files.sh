@@ -50,9 +50,9 @@ new_timestamped_name() {
     printf '%s\n' "$name"
 }
 
-# Keeps only the newest <n> <dir>/*.<ext> files (names sort by date)
+# Keeps only the newest <n> <dir>/<date>.<ext> files (names sort by date), any other name is left alone
 keep_newest_files() {
     local dir="$1" ext="$2" n="$3" files
-    files=("$dir"/*."$ext")
+    files=("$dir"/????-??-??_??-??-??."$ext")
     [ "${#files[@]}" -le "$n" ] || rm -- "${files[@]:0:${#files[@]}-n}"
 }

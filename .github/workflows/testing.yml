@@ -538,11 +538,21 @@ jobs:
             exit 1
           fi
 
+          # --- Path: a copy named by hand: never taken as the newest backup, renamed or counted as one of the 50 ---
+          cp "$BACKUPS/2030-01-01_00-00-05.yaml" "$BACKUPS/before-upgrade.yaml"
+          run_backup
+          if [ "$status" -ne 0 ] || [ ! -e "$BACKUPS/before-upgrade.yaml" ] || [ -e "$BACKUPS/2030-01-01_00-00-05.yaml" ] \
+            || [ ! -e "$BACKUPS/2030-01-01_00-00-06.yaml" ] || [ "$(find "$BACKUPS" -name '*.yaml' | wc -l)" -ne 51 ]; then
+            echo "expected before-upgrade.yaml left alone next to the newest 50 backups, got exit $status and: $(ls "$BACKUPS")"
+            exit 1
+          fi
+          rm "$BACKUPS/before-upgrade.yaml"
+
           # --- Path: ADGUARD_BACKUPS_KEPT set in .env: that many kept instead ---
           echo "ADGUARD_BACKUPS_KEPT=3" > "$work/services/.env"
           sed -i 's/auth_attempts: 7/auth_attempts: 8/' "$LIVE"
           run_backup
-          if [ "$status" -ne 0 ] || [ "$(ls -A "$BACKUPS" | tr '\n' ' ')" != "2030-01-01_00-00-04.yaml 2030-01-01_00-00-05.yaml 2030-01-01_00-00-06.yaml " ]; then
+          if [ "$status" -ne 0 ] || [ "$(ls -A "$BACKUPS" | tr '\n' ' ')" != "2030-01-01_00-00-04.yaml 2030-01-01_00-00-06.yaml 2030-01-01_00-00-07.yaml " ]; then
             echo "expected only the newest 3 backups kept, got exit $status and: $(ls -A "$BACKUPS")"
             exit 1
           fi
