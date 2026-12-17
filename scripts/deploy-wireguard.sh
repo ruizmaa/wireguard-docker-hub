@@ -15,6 +15,9 @@ status=$?
 
 docker compose up -d --remove-orphans || status=1
 
-docker image prune -f
+# Delete old image versions, only if the deploy worked (if not, they're kept to go back to them)
+if [ "$status" -eq 0 ]; then
+    docker image prune -af
+fi
 
 exit $status
