@@ -1104,7 +1104,7 @@ jobs:
 
           # --- Path: no ADGUARD_LAN_IP override, and this runner isn't on LAN_SUBNET ---
           set +e
-          output=$(ADGUARD_SETUP_USER=admin ADGUARD_SETUP_PASSWORD=CI-TESTING-ONLY-NOT-A-REAL-PASSWORD ./generate-adguard-config.sh 2>&1)
+          output=$(./generate-adguard-config.sh 2>&1 < /dev/null)
           status=$?
           set -e
           if [ "$status" -eq 0 ]; then

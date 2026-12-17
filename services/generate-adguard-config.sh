@@ -44,6 +44,15 @@ guard_writable_file "$OUT_FILE"
 # Refuse to overwrite an existing config unless the caller explicitly opted in
 refuse_overwrite_without_force "$OUT_FILE"
 
+# Split-horizon DNS for *.home.arpa (see SERVICES.md), only if nginx is in this deployment
+load_rewrite_subnets "$compose_json"
+# LAN_SUBNET is only set on nginx's environment block, so its presence means nginx is deployed
+if [ -n "$LAN_SUBNET" ]; then
+    # One <name>.home.arpa per conf.d/ template, pointed at this host's LAN and VPN IPs. Before the prompts, so a missing IP fails fast
+    load_service_hosts "$SCRIPT_DIR/nginx/templates/conf.d"
+    detect_rewrite_ips
+fi
+
 # Both env vars set (e.g. CI): use them directly, no prompts
 if [ -n "$ADGUARD_SETUP_USER" ] && [ -n "$ADGUARD_SETUP_PASSWORD" ]; then
     admin_user="$ADGUARD_SETUP_USER"
@@ -70,15 +79,6 @@ fi
 if [ -z "$admin_user" ] || [ -z "$admin_password" ]; then
     echo -e "${RED}Error: username and password can't be empty.${NC}"
     exit 1
-fi
-
-# Split-horizon DNS for *.home.arpa (see SERVICES.md), only if nginx is in this deployment
-load_rewrite_subnets "$compose_json"
-# LAN_SUBNET is only set on nginx's environment block, so its presence means nginx is deployed
-if [ -n "$LAN_SUBNET" ]; then
-    # One <name>.home.arpa per conf.d/ template, pointed at this host's LAN and VPN IPs. Before the wizard, so a missing IP fails fast
-    load_service_hosts "$SCRIPT_DIR/nginx/templates/conf.d"
-    detect_rewrite_ips
 fi
 
 # Runs on every exit path: removes the throwaway container and a half-written file, restarts adguard if this script stopped it
