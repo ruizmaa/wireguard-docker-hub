@@ -30,7 +30,8 @@ update_compose_images() {
         return 1
     fi
 
-    while IFS=$'\t' read -r service desired_image container_name; do
+    # List on fd 3, so the question below can read the keyboard
+    while IFS=$'\t' read -r -u 3 service desired_image container_name; do
         local current_image
         current_image=$(docker inspect --format '{{.Config.Image}}' "$container_name" 2>/dev/null) || {
             echo -e "  ${YELLOW}[WARN]${NC} $service: container '$container_name' not found or not running, skipping"
@@ -65,7 +66,7 @@ update_compose_images() {
             echo -e "  ${RED}[FAIL]${NC} $service: update failed"
             had_failure="true"
         fi
-    done <<< "$service_list"
+    done 3<<< "$service_list"
 
     [ "$had_failure" = "true" ] && return 1
     return 0
