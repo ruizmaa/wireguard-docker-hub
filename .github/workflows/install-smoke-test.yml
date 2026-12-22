@@ -308,6 +308,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # TEMPORARY: basic-install.sh hides apt's output, this shows which upgrades are slow
+      - name: Show what apt upgrades (temporary)
+        run: |
+          sudo apt-get update -qq
+          apt list --upgradable
+          sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
+
       - name: Install Docker (same script the home server uses)
         run: sudo ./scripts/basic-install.sh
 
