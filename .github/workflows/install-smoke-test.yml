@@ -26,6 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Preinstalled on GitHub's runner, unrelated to this repo: ~80s of upgrades
+      - name: Skip Firefox and PHP upgrades
+        run: sudo apt-mark hold firefox 'php*' || true  # Only saves time, must not fail the job
+
       - name: Run VPS quick-start install
         run: sudo ./scripts/easy-install.sh
 
@@ -307,6 +311,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+
+      # Preinstalled on GitHub's runner, unrelated to this repo: ~80s of upgrades
+      - name: Skip Firefox and PHP upgrades
+        run: sudo apt-mark hold firefox 'php*' || true  # Only saves time, must not fail the job
 
       - name: Install Docker (same script the home server uses)
         run: sudo ./scripts/basic-install.sh
