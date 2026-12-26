@@ -443,6 +443,15 @@ Open the web UI at `http://<SERVER_IP>:7878`. Add qBittorrent as a download clie
 
 Tick `Rename Movies` under `Settings > Media Management` (`Show Advanced` if it's hidden): imports otherwise keep the release's own file name, which Jellyfin matches less reliably than `Title (Year)`. The default naming format is enough. For files already imported, use `Preview Rename` on each item. Then connect it to Jellyfin so new imports show up without a manual scan, see [Jellyfin Start](#jellyfin-start).
 
+#### Finding dubbed movies (e.g. in Spanish)
+
+Radarr's default quality profiles have `Language` set to `Original`. For an English movie, that means it only searches by the English title and rejects releases that are only in Spanish, so one listed as `Los juegos del hambre` doesn't show up in Radarr even though typing that title in [Prowlarr](#prowlarr) finds it. To search by both titles and prefer the Spanish release:
+
+1. `Settings > Custom Formats > +`: name it `Castellano` and add a `Language` condition set to `Spanish`, with its checkboxes unticked.
+2. `Settings > Profiles`: clone `Any`, name the copy `Castellano`, set its `Language` to `Any` and give the `Castellano` custom format a score of `100` (a positive score is what makes Radarr search by the Spanish title too). Keep `Minimum Custom Format Score` at `0`, so releases in other languages are still accepted.
+
+Pick that profile when adding a movie. Switching movies you already have to it can make Radarr download them again as an upgrade.
+
 ### [Sonarr](https://hub.docker.com/r/linuxserver/sonarr)
 
 A TV show collection manager: tracks your series and new episodes as they air, searches [Prowlarr](#prowlarr)'s indexers for releases, and sends them to [qBittorrent](#qbittorrent).
