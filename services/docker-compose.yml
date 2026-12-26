@@ -106,7 +106,7 @@ services:
 
   homepage:
     container_name: homepage
-    image: ghcr.io/gethomepage/homepage:v2.10.0
+    image: ghcr.io/gethomepage/homepage:v2.11.0
     restart: unless-stopped
     ports:
       - "${HOMEPAGE_WEB_PORT:-3001}:3000"
