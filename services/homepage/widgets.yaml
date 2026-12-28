@@ -9,7 +9,7 @@
     url: http://glances:61208
     username: "{{HOMEPAGE_VAR_GLANCES_USERNAME}}"
     password: "{{HOMEPAGE_VAR_GLANCES_PASSWORD}}"
-    version: 4
+    version: 5
     uptime: true
     # cputemp not available: this proxmox VM has no hardware temperature sensor to read (see SERVICES.md)
 - datetime:
