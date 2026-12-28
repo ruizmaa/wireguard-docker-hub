@@ -166,7 +166,7 @@ services:
 
   qbittorrent:
     container_name: qbittorrent
-    image: lscr.io/linuxserver/qbittorrent:5.3.1
+    image: lscr.io/linuxserver/qbittorrent:5.3.2
     restart: unless-stopped
     ports:
       - "${QBITTORRENT_WEB_PORT:-8081}:8080"
