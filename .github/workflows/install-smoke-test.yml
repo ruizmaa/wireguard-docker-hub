@@ -26,9 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Preinstalled on GitHub's runner, unrelated to this repo: ~80s of upgrades
-      - name: Skip Firefox and PHP upgrades
-        run: sudo apt-mark hold firefox 'php*' || true  # Only saves time, must not fail the job
+      # Preinstalled on GitHub's runner, unrelated to this repo: ~100s of upgrades
+      - name: Skip Firefox, PHP, MySQL, kernel and compiler upgrades
+        run: |
+          # Only saves time, so it must not fail the job
+          dpkg -l firefox 'php*' 'mysql*' 'linux-*' 'gcc-*' 'g++-*' 'cpp-*' 'gfortran-*' |
+            awk '/^ii/ {print $2}' | xargs sudo apt-mark hold || true
 
       - name: Run VPS quick-start install
         run: sudo ./scripts/easy-install.sh
@@ -312,9 +315,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Preinstalled on GitHub's runner, unrelated to this repo: ~80s of upgrades
-      - name: Skip Firefox and PHP upgrades
-        run: sudo apt-mark hold firefox 'php*' || true  # Only saves time, must not fail the job
+      # Preinstalled on GitHub's runner, unrelated to this repo: ~100s of upgrades
+      - name: Skip Firefox, PHP, MySQL, kernel and compiler upgrades
+        run: |
+          # Only saves time, so it must not fail the job
+          dpkg -l firefox 'php*' 'mysql*' 'linux-*' 'gcc-*' 'g++-*' 'cpp-*' 'gfortran-*' |
+            awk '/^ii/ {print $2}' | xargs sudo apt-mark hold || true
 
       - name: Install Docker (same script the home server uses)
         run: sudo ./scripts/basic-install.sh
@@ -364,6 +370,20 @@ jobs:
           echo "PBS_CERT_HOST=pbs.ci.example" >> .env
           echo "GLANCES_PASSWORD=CI-TESTING-ONLY-NOT-A-REAL-PASSWORD" >> .env
           echo "QBITTORRENT_TORRENT_PORT=16881" >> .env
+
+      # Downloads while the NFS and script tests run, "Wait for the stack's images" fails if this does
+      - name: Pull the stack's images in the background
+        id: pull-images
+        background: true
+        working-directory: services
+        run: |
+          for attempt in 1 2 3 4 5; do
+            sudo docker compose pull && exit 0
+            echo "pull failed (attempt $attempt/5, likely Docker Hub rate-limiting), retrying in 15s..."
+            sleep 15
+          done
+          echo "gave up after 5 pull attempts"
+          exit 1
 
       - name: Verify setup-jellyfin-hwaccel.sh rejects a host without an Intel iGPU
         run: |
@@ -886,6 +906,9 @@ jobs:
 
           sed -i '/^GLANCES_USERNAME=/d' .env
 
+      - name: Wait for the stack's images
+        wait: pull-images
+
       # Without glances.env Glances has no password, so it must stay unreachable and unhealthy
       - name: Verify Glances without glances.env is unreachable and unhealthy
         working-directory: services
@@ -895,20 +918,7 @@ jobs:
             exit 1
           fi
 
-          pulled=false
-          for attempt in 1 2 3 4 5; do
-            if sudo docker compose pull glances; then
-              pulled=true
-              break
-            fi
-            echo "pull failed (attempt $attempt/5, likely Docker Hub rate-limiting), retrying in 15s..."
-            sleep 15
-          done
-          if [ "$pulled" != "true" ]; then
-            echo "gave up after 5 pull attempts"
-            exit 1
-          fi
-          sudo docker compose up -d glances
+          sudo docker compose up -d --pull never glances
 
           # Up inside its container first, so "unreachable" below can't just mean "not started yet"
           status=""
@@ -948,20 +958,7 @@ jobs:
       - name: Start services stack
         working-directory: services
         run: |
-          pulled=false
-          for attempt in 1 2 3 4 5; do
-            if sudo docker compose pull; then
-              pulled=true
-              break
-            fi
-            echo "pull failed (attempt $attempt/5, likely Docker Hub rate-limiting), retrying in 15s..."
-            sleep 15
-          done
-          if [ "$pulled" != "true" ]; then
-            echo "gave up after 5 pull attempts, not starting the stack"
-            exit 1
-          fi
-          sudo docker compose up -d --wait --wait-timeout 120 || {
+          sudo docker compose up -d --pull never --wait --wait-timeout 120 || {
             echo "services did not become ready in time"
             sudo docker compose logs
             exit 1
