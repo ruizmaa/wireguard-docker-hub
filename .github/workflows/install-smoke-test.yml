@@ -26,12 +26,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Preinstalled on GitHub's runner, unrelated to this repo: ~100s of upgrades
-      - name: Skip Firefox, PHP, MySQL, kernel and compiler upgrades
+      # Preinstalled on GitHub's runner and unused here, so "apt upgrade" leaves them as they are
+      - name: Skip upgrades of unused packages
         run: |
-          # Only saves time, so it must not fail the job
-          dpkg -l firefox 'php*' 'mysql*' 'linux-*' 'gcc-*' 'g++-*' 'cpp-*' 'gfortran-*' |
-            awk '/^ii/ {print $2}' | xargs sudo apt-mark hold || true
+          sudo tee /etc/apt/preferences.d/skip-unused <<'EOF'
+          Package: firefox php* mysql* apache2* nginx* powershell kubectl linux-* gcc-* g++-* cpp-* gfortran-*
+          Pin: version *
+          Pin-Priority: -1
+          EOF
 
       - name: Run VPS quick-start install
         run: sudo ./scripts/easy-install.sh
@@ -315,12 +317,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Preinstalled on GitHub's runner, unrelated to this repo: ~100s of upgrades
-      - name: Skip Firefox, PHP, MySQL, kernel and compiler upgrades
+      # Preinstalled on GitHub's runner and unused here, so "apt upgrade" leaves them as they are
+      - name: Skip upgrades of unused packages
         run: |
-          # Only saves time, so it must not fail the job
-          dpkg -l firefox 'php*' 'mysql*' 'linux-*' 'gcc-*' 'g++-*' 'cpp-*' 'gfortran-*' |
-            awk '/^ii/ {print $2}' | xargs sudo apt-mark hold || true
+          sudo tee /etc/apt/preferences.d/skip-unused <<'EOF'
+          Package: firefox php* mysql* apache2* nginx* powershell kubectl linux-* gcc-* g++-* cpp-* gfortran-*
+          Pin: version *
+          Pin-Priority: -1
+          EOF
 
       - name: Install Docker (same script the home server uses)
         run: sudo ./scripts/basic-install.sh
